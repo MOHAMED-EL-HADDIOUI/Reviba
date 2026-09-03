@@ -1,0 +1,1 @@
+{"root":["./src/ast-context.ts","./src/eslint.ts","./src/index.ts","./src/registry.ts","./src/semgrep.ts","./src/types.ts"],"version":"5.9.3"}

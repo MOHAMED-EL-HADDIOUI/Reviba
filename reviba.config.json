@@ -1,0 +1,28 @@
+{
+  "$schema": "https://reviba.dev/schema.json",
+  "minSeverity": "suggestion",
+  "confidenceThreshold": 0.6,
+  "model": "claude-3-7-sonnet-20250219",
+  "analyzers": {
+    "semgrep": {
+      "enabled": true,
+      "config": ["p/default", "p/security-audit"]
+    },
+    "eslint": {
+      "enabled": true
+    },
+    "treeSitter": {
+      "enabled": true,
+      "maxContextLines": 60
+    }
+  },
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/.git/**",
+    "**/*.min.js",
+    "**/package-lock.json",
+    "**/pnpm-lock.yaml",
+    "**/yarn.lock"
+  ]
+}

@@ -1,0 +1,8 @@
+node_modules
+dist
+.reviba/
+*.log
+*.sarif
+*.html
+.env
+.DS_Store

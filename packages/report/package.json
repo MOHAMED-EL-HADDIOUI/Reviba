@@ -1,0 +1,17 @@
+{
+  "name": "@reviba/report",
+  "version": "0.1.0",
+  "description": "Multi-format report renderers (Terminal, Markdown, SARIF, HTML) for Reviba",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@reviba/core": "workspace:*",
+    "picocolors": "^1.1.1"
+  }
+}

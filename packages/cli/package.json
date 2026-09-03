@@ -1,0 +1,25 @@
+{
+  "name": "reviba",
+  "version": "0.1.0",
+  "description": "Reviba: AI-Powered Senior Code Review Assistant",
+  "bin": {
+    "reviba": "./dist/index.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@reviba/analyzers": "workspace:*",
+    "@reviba/core": "workspace:*",
+    "@reviba/github": "workspace:*",
+    "@reviba/llm": "workspace:*",
+    "@reviba/report": "workspace:*",
+    "commander": "^13.1.0",
+    "picocolors": "^1.1.1"
+  }
+}

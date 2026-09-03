@@ -1,0 +1,55 @@
+name: 'Reviba AI Code Review'
+description: 'AI-powered senior code review assistant combining static analysis (Semgrep, ESLint) and Claude LLM reasoning'
+author: 'Reviba'
+branding:
+  icon: 'check-circle'
+  color: 'blue'
+
+inputs:
+  anthropic-api-key:
+    description: 'Anthropic Claude API key'
+    required: true
+  github-token:
+    description: 'GitHub token for PR comments (default: github.token)'
+    required: false
+    default: ${{ github.token }}
+  min-severity:
+    description: 'Minimum severity to report: critical, warning, suggestion'
+    required: false
+    default: 'suggestion'
+  format:
+    description: 'Output format: terminal, markdown, sarif, html'
+    required: false
+    default: 'markdown'
+  fail-on-critical:
+    description: 'Fail CI job if critical findings are detected'
+    required: false
+    default: 'true'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: 20
+
+    - name: Set up Python & Semgrep
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        pip install semgrep
+
+    - name: Run Reviba Review
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+      run: |
+        npx reviba review \
+          --base ${{ github.base_ref || 'main' }} \
+          --head ${{ github.head_ref || 'HEAD' }} \
+          --format ${{ inputs.format }} \
+          --min-severity ${{ inputs.min-severity }} \
+          --fail-on-critical=${{ inputs.fail-on-critical }}

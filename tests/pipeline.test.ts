@@ -1,0 +1,99 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import { runReviewPipeline, DEFAULT_CONFIG } from '../packages/core/src/index.js';
+
+describe('Review Pipeline End-to-End', () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reviba-pipeline-test-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('runs full pipeline with diff, static analyzer, AST context, and LLM reasoning', async () => {
+    const rawDiff = `
+diff --git a/app.py b/app.py
+new file mode 100644
+index 0000000..c42611a
+--- /dev/null
++++ b/app.py
+@@ -0,0 +1,5 @@
++import sqlite3
++def get_user(db, username):
++    query = f"SELECT * FROM users WHERE name = '{username}'"
++    return db.execute(query).fetchone()
+`;
+
+    const result = await runReviewPipeline({
+      workspaceDir: tempDir,
+      config: DEFAULT_CONFIG,
+      diffOptions: {
+        rawDiff
+      },
+      staticRunner: {
+        run: async () => [
+          {
+            id: 'static-sqli-hash',
+            file: 'app.py',
+            line_start: 3,
+            line_end: 4,
+            severity: 'critical',
+            category: 'security',
+            title: 'SQL injection formatted string',
+            explanation: 'Unsanitized parameter formatted into SQL string',
+            confidence: 0.9,
+            source: 'semgrep',
+            rule_id: 'python.lang.security.audit.sqli',
+            status: 'active'
+          }
+        ]
+      },
+      contextExtractor: {
+        extract: () => [
+          {
+            file: 'app.py',
+            name: 'get_user',
+            kind: 'function',
+            startLine: 2,
+            endLine: 4,
+            content: 'def get_user(db, username):\n    query = f"SELECT * FROM users WHERE name = \'{username}\'"\n    return db.execute(query).fetchone()'
+          }
+        ]
+      },
+      llmRunner: {
+        review: async () => ({
+          findings: [
+            {
+              id: 'static-sqli-hash',
+              file: 'app.py',
+              line_start: 3,
+              line_end: 4,
+              severity: 'critical',
+              category: 'security',
+              title: 'Critical SQL Injection Vulnerability',
+              explanation: 'Direct f-string interpolation allows remote attackers to bypass authentication or extract arbitrary database records.',
+              suggested_fix: 'query = "SELECT * FROM users WHERE name = ?"\nreturn db.execute(query, (username,)).fetchone()',
+              confidence: 0.98,
+              source: 'hybrid',
+              rule_id: 'python.lang.security.audit.sqli',
+              status: 'active'
+            }
+          ],
+          summary: 'Critical SQL injection detected.'
+        })
+      }
+    });
+
+    expect(result.filesReviewed).toEqual(['app.py']);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0].severity).toBe('critical');
+    expect(result.findings[0].source).toBe('hybrid');
+    expect(result.findings[0].suggested_fix).toContain('db.execute(query, (username,))');
+    expect(result.summary.critical).toBe(1);
+  });
+});

@@ -25,6 +25,25 @@ import { GitHubReviewer } from '@reviba/github';
 import { runInit, type InitOptions } from './init.js';
 import { runDoctor } from './doctor.js';
 import { runFeedbackCommand, type FeedbackOptions } from './feedback.js';
+import { createWatcher } from './watch.js';
+import { resolveIntentText } from './intent.js';
+import {
+  resolveConfigPath,
+  readRawConfig,
+  writeRawConfig,
+  getConfigValue,
+  setConfigValue,
+} from './configCmd.js';
+import {
+  recordRun,
+  readHistory,
+  readDismissals,
+  aggregateTrends,
+  blameTopAuthor,
+  findFindingInHistory,
+  type HistoryRun,
+} from './trends.js';
+import { collectExplanation, renderExplanation } from './explain.js';
 
 const program = new Command();
 
@@ -58,6 +77,12 @@ interface ReviewCmdOptions {
   preset?: 'default' | 'cheap' | 'thorough';
   provider?: 'anthropic' | 'openai' | 'nvidia' | 'google' | 'custom';
   baseUrl?: string;
+  model?: string;
+  depth?: string;
+  intentMatch?: boolean;
+  triageModel?: string;
+  local?: boolean;
+  watch?: boolean;
 }
 
 program
@@ -87,7 +112,25 @@ program
   .option('--preset <preset>', 'Configuration preset: default, cheap (Haiku+fast), thorough (deep analysis)')
   .option('--provider <provider>', 'AI provider: anthropic, openai, nvidia, google, custom (default: auto-detect from env)')
   .option('--base-url <url>', 'Custom API base URL for openai-compatible or self-hosted providers')
+  .option('--model <model>', 'Model override for the selected provider (beats config file and REVIBA_MODEL/MODEL env)')
+  .option('--depth <tier>', 'Review depth: quick (static only, free), standard, deep (extra cross-file LLM pass)')
+  .option('--local', 'Local-only free tier: static analysis, no LLM calls (same as --depth quick)')
+  .option('--triage-model <model>', 'Triage-then-confirm: cheap model proposes candidates, main model confirms (e.g. --triage-model gpt-4o-mini)')
+  .option('--intent-match', 'Check the diff against its commit message / PR description (experimental, needs live LLM)')
+  .option('--watch', 'Re-run review on file save during local dev (exit with Ctrl+C)')
   .action(async (opts: ReviewCmdOptions) => {
+    if (opts.watch) {
+      await runWatchMode(opts);
+      return;
+    }
+    process.exit(await executeReview(opts));
+  });
+
+/**
+ * Single review run. Returns the process exit code instead of exiting so
+ * callers (one-shot CLI, watch mode) can decide what to do with it.
+ */
+async function executeReview(opts: ReviewCmdOptions): Promise<number> {
     const startTime = Date.now();
     try {
       const workspaceDir = process.cwd();
@@ -123,12 +166,28 @@ program
       if (opts.baseUrl) {
         config.baseUrl = opts.baseUrl;
       }
+      if (opts.model) {
+        config.model = opts.model;
+      }
+      if (opts.depth) {
+        if (!['quick', 'standard', 'deep'].includes(opts.depth)) {
+          console.error(pc.red(`Error: Invalid --depth "${opts.depth}". Choose quick, standard, or deep.`));
+          return 1;
+        }
+        config.depth = opts.depth as 'quick' | 'standard' | 'deep';
+      } else if (opts.local) {
+        config.depth = 'quick';
+      }
+      if (opts.triageModel) {
+        config.triageModel = opts.triageModel;
+      }
 
       const analyzerRegistry = new AnalyzerRegistry();
       const contextExtractor = new ASTContextExtractor(config.analyzers?.treeSitter?.maxContextLines ?? 60);
 
       let rawDiff: string | undefined;
       let prNumber: number | undefined;
+      let fetchPRMetadata: (() => Promise<{ title: string; body: string }>) | undefined;
 
       // Handle GitHub PR mode
       if (opts.pr) {
@@ -139,11 +198,12 @@ program
         if (!token || !repoStr) {
           console.error(pc.red('Error: Both GITHUB_TOKEN and GITHUB_REPOSITORY are required for --pr reviews.'));
           console.error(pc.dim('  • Set via environment: export GITHUB_TOKEN="..." export GITHUB_REPOSITORY="owner/repo"'));
-          process.exit(1);
+          return 1;
         }
 
         const [owner, repo] = repoStr.split('/');
         const gh = new GitHubReviewer({ token, owner, repo, pullNumber: prNumber });
+        fetchPRMetadata = () => gh.fetchPRMetadata();
         if (!opts.quiet) {
           console.log(pc.cyan(`Fetching PR #${prNumber} diff from GitHub...`));
         }
@@ -164,7 +224,7 @@ program
       if (isDryRun && !opts.dryRun && !opts.quiet) {
         console.log(pc.yellow(
           'Notice: No AI provider API key found. Running in dry-run / static-only mode.\n' +
-          pc.dim('  Set ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, or GOOGLE_API_KEY to enable LLM review.')
+          pc.dim('  Set one of ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY, NVIDIA_API_KEY, GOOGLE_API_KEY, or REVIBA_API_KEY to enable LLM review.')
         ));
       }
 
@@ -185,6 +245,20 @@ program
 
       const llmRunner = isDryRun ? new MockReviewClient() : universalClient;
 
+      // Opt-in intent-match: resolve the stated intent (commit message / PR
+      // description). Skipped silently when unresolvable; dry runs skip the
+      // pass with a notice below.
+      let intentCheck: string | undefined;
+      if (opts.intentMatch) {
+        intentCheck = await resolveIntentText(workspaceDir, {
+          commit: opts.commit,
+          fetchPRMetadata,
+        });
+        if (!intentCheck && !opts.quiet) {
+          console.log(pc.yellow('Notice: --intent-match found no commit message or PR description; skipping intent pass.'));
+        }
+      }
+
       const result = await runReviewPipeline({
         workspaceDir,
         config,
@@ -192,6 +266,7 @@ program
         redact: opts.redact,
         maxFiles: config.maxFiles,
         maxDiffSize: config.maxDiffSize,
+        intentCheck,
         diffOptions: {
           workspaceDir,
           staged: opts.staged,
@@ -220,6 +295,32 @@ program
       // Format output
       const format = opts.format || 'terminal';
       let formattedOutput = '';
+
+      // Intent verdict signal: zero intent-match findings means "matches".
+      // Printed separately so a match stays visible without polluting findings.
+      if (opts.intentMatch && !opts.quiet) {
+        if (isDryRun) {
+          console.log(pc.dim('Intent check skipped in dry-run (needs a live LLM call).'));
+        } else if (!result.findings.some((f) => f.rule_id === 'intent-match')) {
+          console.log(pc.green('✔ Intent check: diff matches its stated intent.'));
+        }
+      }
+
+      // Local run history for `reviba trends` (metadata only, never code).
+      // Skipped with REVIBA_NO_HISTORY=1.
+      recordRun(workspaceDir, {
+        mode: isDryRun ? 'dry-run' : 'live',
+        filesReviewed: result.filesReviewed.length,
+        findings: result.findings.map((f) => ({
+          file: f.file,
+          line: f.line_start,
+          category: f.category,
+          severity: f.severity,
+          rule: f.rule_id,
+          title: f.title,
+          source: f.source,
+        })),
+      });
 
       switch (format) {
         case 'markdown':
@@ -272,6 +373,9 @@ program
         if (s.redactedSecretsCount > 0) {
           console.log(`  Redaction:        ${pc.yellow(`${s.redactedSecretsCount} sensitive token(s) masked`)}`);
         }
+        if ((s.suppressedByDirectiveCount ?? 0) > 0) {
+          console.log(`  Suppressed:       ${pc.dim(`${s.suppressedByDirectiveCount} finding(s) via reviba-ignore directives`)}`);
+        }
         console.log('');
       }
 
@@ -305,8 +409,9 @@ program
           : result.findings.length > 0;
 
       if (opts.failOnCritical !== false && failCondition) {
-        process.exit(1);
+        return 1;
       }
+      return 0;
     } catch (err: unknown) {
       const msg = (err as Error).message || String(err);
       if (msg.includes('not a git repository') || msg.includes('fatal: not a git')) {
@@ -321,9 +426,81 @@ program
       } else {
         console.error(pc.red(`\n✖ Reviba Error: ${msg}`));
       }
-      process.exit(1);
+      return 1;
     }
+}
+
+/**
+ * Watch mode: run once, then re-run the review on every relevant file save.
+ * Runs forever until SIGINT/SIGTERM.
+ */
+async function runWatchMode(opts: ReviewCmdOptions): Promise<void> {
+  const workspaceDir = process.cwd();
+  console.log(pc.cyan('👀 Reviba watch mode — re-running review on file save. Press Ctrl+C to stop.\n'));
+
+  if (opts.pr && !opts.quiet) {
+    console.log(pc.yellow(
+      'Note: --pr posting is active; every rerun will sync comments to the PR.\n' +
+      pc.dim('  Omit --pr for quiet local-only watch runs.')
+    ));
+  }
+
+  await executeReview(opts);
+
+  let timer: NodeJS.Timeout | undefined;
+  let running = false;
+  let queued = false;
+  const outputAbs = opts.output ? path.resolve(workspaceDir, opts.output) : undefined;
+
+  const rerun = async (): Promise<void> => {
+    if (running) {
+      queued = true;
+      return;
+    }
+    running = true;
+    try {
+      if (!opts.quiet) {
+        console.clear();
+      }
+      await executeReview(opts);
+    } catch (err) {
+      console.error(pc.red(`\n✖ Watch rerun failed: ${(err as Error).message}`));
+    } finally {
+      running = false;
+      if (queued) {
+        queued = false;
+        void rerun();
+      }
+    }
+  };
+
+  const watcher = createWatcher(workspaceDir, outputAbs, () => {
+    if (timer) {
+      clearTimeout(timer);
+    }
+    timer = setTimeout(() => void rerun(), 750);
   });
+  if (!opts.quiet) {
+    console.log(pc.dim('Watching for file changes…'));
+  }
+
+  const stop = (): void => {
+    if (timer) {
+      clearTimeout(timer);
+    }
+    watcher.close();
+    if (!opts.quiet) {
+      console.log(pc.dim('\n👋 Watch mode stopped.'));
+    }
+    process.exit(0);
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+
+  await new Promise<never>(() => {
+    // Run until signalled.
+  });
+}
 
 program
   .command('init')
@@ -378,6 +555,52 @@ configCmd
     }
   });
 
+configCmd
+  .command('set <key> <value>')
+  .description('Set a config value by dot-path (e.g. minSeverity warning, timeouts.llmMs 90000)')
+  .option('-c, --config <path>', 'Path to configuration file', 'reviba.config.json')
+  .action((key: string, value: string, opts: { config: string }) => {
+    const configPath = resolveConfigPath(process.cwd(), opts.config);
+    let config: Record<string, unknown>;
+    try {
+      config = readRawConfig(configPath);
+    } catch (err) {
+      console.error(pc.red(`✖ Failed to parse JSON configuration: ${(err as Error).message}`));
+      process.exit(1);
+    }
+    const res = setConfigValue(config, key, value);
+    if (!res.ok) {
+      console.error(pc.red(`✖ ${res.error}`));
+      process.exit(1);
+    }
+    writeRawConfig(configPath, config);
+    console.log(pc.green(`✔ Set ${key} in ${opts.config}.`));
+  });
+
+configCmd
+  .command('get <key>')
+  .description('Print a config value by dot-path')
+  .option('-c, --config <path>', 'Path to configuration file', 'reviba.config.json')
+  .action((key: string, opts: { config: string }) => {
+    const configPath = resolveConfigPath(process.cwd(), opts.config);
+    if (!fs.existsSync(configPath)) {
+      console.error(pc.red(`Error: Configuration file not found at ${configPath}`));
+      process.exit(1);
+    }
+    try {
+      const config = readRawConfig(configPath);
+      const value = getConfigValue(config, key);
+      if (value === undefined) {
+        console.log(pc.dim(`(unset) ${key}`));
+      } else {
+        console.log(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
+      }
+    } catch (err) {
+      console.error(pc.red(`✖ Failed to parse JSON configuration: ${(err as Error).message}`));
+      process.exit(1);
+    }
+  });
+
 program
   .command('feedback')
   .description('Generate pre-populated GitHub issue template with diagnostic information')
@@ -392,9 +615,16 @@ program
   .description('Dismiss a finding so Reviba will suppress it in future reviews')
   .option('-r, --reason <reason>', 'Reason for dismissal', 'Dismissed by reviewer')
   .action((findingId: string, opts: { reason: string }) => {
-    const store = new StateStore(process.cwd());
-    store.dismiss(findingId, opts.reason);
+    const workspaceDir = process.cwd();
+    const store = new StateStore(workspaceDir);
+    // Attribute the dismissal to its real file when the finding appears in
+    // local run history; otherwise fall back to an ID-only record.
+    const match = findFindingInHistory(workspaceDir, findingId);
+    store.dismiss(match ?? findingId, opts.reason);
     console.log(pc.green(`✔ Finding ${findingId} dismissed.`));
+    if (match) {
+      console.log(pc.dim(`  ${match.file} [${match.category}] ${match.title}`));
+    }
     console.log(pc.dim(`  Reason: "${opts.reason}"`));
     console.log(pc.dim(`  Reviba will not report this finding again.`));
   });
@@ -436,6 +666,106 @@ program
       console.log(pc.dim(`    Reason: ${d.reason} (${new Date(d.dismissedAt).toLocaleDateString()})`));
     }
     console.log('');
+  });
+
+program
+  .command('trends')
+  .description('Report recurring issue patterns from local run history and dismissals')
+  .option('--limit <number>', 'Maximum entries per section', '10')
+  .option('--days <number>', 'Only consider runs from the last N days', '90')
+  .option('--format <format>', 'Output format: terminal, json', 'terminal')
+  .action(async (opts: { limit: string; days: string; format: string }) => {
+    const workspaceDir = process.cwd();
+    const limit = Math.max(1, parseInt(opts.limit, 10) || 10);
+    const days = Math.max(1, parseInt(opts.days, 10) || 90);
+    const cutoff = Date.now() - days * 86400 * 1000;
+
+    const inWindow = (r: HistoryRun): boolean => {
+      const ts = Date.parse(r.ts);
+      return Number.isNaN(ts) || ts >= cutoff;
+    };
+
+    const runs = readHistory(workspaceDir).filter(inWindow);
+    const dismissals = readDismissals(workspaceDir).filter((d) => {
+      if (!d.dismissedAt) {
+        return true;
+      }
+      const ts = Date.parse(d.dismissedAt);
+      return Number.isNaN(ts) || ts >= cutoff;
+    });
+
+    if (runs.length === 0 && dismissals.length === 0) {
+      console.log(pc.dim('No local history yet. Run `reviba review` a few times, then retry.'));
+      console.log(pc.dim('History lives in .reviba/history.jsonl (metadata only, never code).'));
+      console.log(pc.dim('Disable recording with REVIBA_NO_HISTORY=1.'));
+      return;
+    }
+
+    const report = aggregateTrends(runs, dismissals, limit);
+
+    // Best-effort author attribution for hotspot files (bounded, never fatal).
+    for (const hot of report.hotFiles) {
+      hot.topAuthor = await blameTopAuthor(workspaceDir, hot.file);
+    }
+
+    if (opts.format === 'json') {
+      console.log(JSON.stringify(report, null, 2));
+      return;
+    }
+
+    const lines: string[] = [];
+    lines.push('\n' + pc.bold(pc.cyan('📈 Reviba Trends')) + pc.dim(`  (last ${days} days)`));
+    lines.push(pc.dim('─'.repeat(70)));
+    lines.push(
+      `Runs analyzed: ${pc.bold(report.runsAnalyzed)} ` +
+      pc.dim(`(${report.liveRuns} live, ${report.dryRuns} dry-run)`) +
+      (report.usingDryRunData ? pc.yellow('  — no live runs yet, showing dry-run data') : '')
+    );
+    if (report.oldestTs) {
+      lines.push(pc.dim(`Window: ${report.oldestTs} → ${report.newestTs}`));
+    }
+    lines.push(`Total findings: ${pc.bold(report.totalFindings)}  |  Dismissed: ${report.dismissals}  |  Dismissal rate: ${pc.bold(`${Math.round(report.dismissalRate * 100)}%`)}`);
+    lines.push('');
+
+    if (report.hotFiles.length > 0) {
+      lines.push(pc.bold('Hottest files (recurring findings):'));
+      for (const h of report.hotFiles) {
+        const author = h.topAuthor ? pc.dim(` — mostly ${h.topAuthor}`) : '';
+        lines.push(`  ${pc.bold(h.findings)} finding(s) in ${h.runs} run(s)  ${pc.underline(h.file)} ${pc.dim(`[${h.topCategory}]`)}${author}`);
+      }
+      lines.push('');
+    }
+
+    if (report.recurringRules.length > 0) {
+      lines.push(pc.bold('Recurring rules:'));
+      for (const r of report.recurringRules) {
+        lines.push(`  ${pc.bold(r.findings)}×  ${pc.cyan(r.rule)} ${pc.dim(`(${r.files} file(s))`)}`);
+      }
+      lines.push('');
+    }
+
+    if (report.byCategory.length > 0) {
+      lines.push(pc.dim(`Categories: ${report.byCategory.map((c) => `${c.category}: ${c.count}`).join(', ')}`));
+    }
+    if (report.bySeverity.length > 0) {
+      lines.push(pc.dim(`Severities: ${report.bySeverity.map((s) => `${s.severity}: ${s.count}`).join(', ')}`));
+    }
+    if (report.topDismissedFiles.length > 0) {
+      lines.push('');
+      lines.push(pc.bold('Most dismissed (accepted-risk hotspots):'));
+      for (const d of report.topDismissedFiles) {
+        lines.push(`  ${pc.bold(d.count)}×  ${d.file}`);
+      }
+    }
+    lines.push('');
+    console.log(lines.join('\n'));
+  });
+
+program
+  .command('explain <findingId>')
+  .description('Show the reasoning trail for a finding: origin, sightings, dismissal, current code')
+  .action((findingId: string) => {
+    console.log(renderExplanation(collectExplanation(process.cwd(), findingId)));
   });
 
 program.parse(process.argv);

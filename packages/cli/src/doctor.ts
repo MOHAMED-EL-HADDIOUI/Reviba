@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { promisify } from 'node:util';
 import pc from 'picocolors';
 import { loadConfig, validateConfig } from '@reviba/core';
+import { UniversalReviewClient } from '@reviba/llm';
 
 const execFileAsync = promisify(execFile);
 
@@ -109,11 +110,12 @@ export async function runDoctor(workspaceDir: string = process.cwd()): Promise<b
   const configured = providerKeys.filter((k) => Boolean(k.value));
   if (configured.length > 0) {
     const names = configured.map((k) => k.provider).join(', ');
-    const first = configured[0].value!;
+    // Deliberately show variable names only — never key content, not even
+    // masked prefixes. Doctor output is routinely pasted into issues/logs.
     checks.push({
       title: 'AI Provider API Key',
       status: 'pass',
-      detail: `Configured provider(s): ${names} via ${configured.map((k) => k.envVar).join(', ')} (${first.slice(0, 10)}...${first.slice(-4)})`
+      detail: `Configured provider(s): ${names} via ${configured.map((k) => k.envVar).join(', ')}`
     });
     if (configured.some((k) => k.envVar === 'REVIBA_API_KEY') && !process.env.REVIBA_BASE_URL) {
       checks.push({
@@ -122,12 +124,26 @@ export async function runDoctor(workspaceDir: string = process.cwd()): Promise<b
         detail: 'REVIBA_API_KEY is set but REVIBA_BASE_URL is missing (required for custom OpenAI-compatible endpoints).'
       });
     }
-    const gatewayBaseUrl = process.env.ANTHROPIC_BASE_URL || process.env.REVIBA_BASE_URL;
-    if (gatewayBaseUrl) {
+    // Resolved runtime: what `reviba review` will actually use (config file >
+    // REVIBA_MODEL/MODEL env > preset/provider default).
+    try {
+      const config = loadConfig(workspaceDir);
+      const resolved = new UniversalReviewClient({
+        provider: config.provider as 'anthropic' | 'openai' | 'nvidia' | 'google' | 'custom' | undefined,
+        model: config.model,
+        baseUrl: config.baseUrl,
+        batchTokenLimit: config.batchTokenLimit,
+      }).describe();
       checks.push({
-        title: 'Gateway Base URL Override',
+        title: 'Resolved AI Runtime',
         status: 'pass',
-        detail: `Requests routed via ${gatewayBaseUrl} (${process.env.ANTHROPIC_BASE_URL ? 'ANTHROPIC_BASE_URL' : 'REVIBA_BASE_URL'})`
+        detail: `provider=${resolved.provider} model=${resolved.model} baseUrl=${resolved.baseUrl}`
+      });
+    } catch (err) {
+      checks.push({
+        title: 'Resolved AI Runtime',
+        status: 'warn',
+        detail: `Could not resolve provider runtime: ${(err as Error).message}`
       });
     }
   } else {

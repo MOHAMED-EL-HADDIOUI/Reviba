@@ -20,17 +20,27 @@ export class ClaudeReviewClient {
   private model: string;
   private triageModel?: string;
   private apiKey?: string;
+  private baseUrl?: string;
   private batchTokenLimit: number;
 
-  constructor(config: LLMClientConfig & { batchTokenLimit?: number } = {}) {
-    this.apiKey = config.apiKey || process.env.ANTHROPIC_API_KEY;
-    this.model = config.model || process.env.ANTHROPIC_MODEL || 'claude-3-7-sonnet-20250219';
+  constructor(config: LLMClientConfig & { batchTokenLimit?: number; baseUrl?: string } = {}) {
+    // Key: explicit > ANTHROPIC_API_KEY > ANTHROPIC_AUTH_TOKEN (Anthropic-compatible
+    // gateways such as TokenRouter accept either).
+    this.apiKey = config.apiKey || process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN;
+    // Model: explicit > ANTHROPIC_MODEL > REVIBA_MODEL > MODEL (generic gateway var) > default.
+    this.model = config.model || process.env.ANTHROPIC_MODEL || process.env.REVIBA_MODEL || process.env.MODEL || 'claude-3-7-sonnet-20250219';
+    // Base URL: explicit > ANTHROPIC_BASE_URL (e.g. https://api.tokenrouter.com) > SDK default.
+    this.baseUrl = config.baseUrl || process.env.ANTHROPIC_BASE_URL || undefined;
     this.triageModel = config.triageModel;
     this.batchTokenLimit = config.batchTokenLimit || 15000;
 
     if (this.apiKey) {
-      this.client = new Anthropic({ apiKey: this.apiKey });
+      this.client = this.createSdkClient(this.apiKey);
     }
+  }
+
+  private createSdkClient(apiKey: string): Anthropic {
+    return new Anthropic({ apiKey, baseURL: this.baseUrl });
   }
 
   public isAvailable(): boolean {
@@ -41,10 +51,10 @@ export class ClaudeReviewClient {
     if (!this.client) {
       if (!this.apiKey) {
         throw new Error(
-          'Anthropic API key is not configured. Please set the ANTHROPIC_API_KEY environment variable or pass --api-key.'
+          'Anthropic API key is not configured. Please set the ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN for Anthropic-compatible gateways) environment variable or pass --api-key.'
         );
       }
-      this.client = new Anthropic({ apiKey: this.apiKey });
+      this.client = this.createSdkClient(this.apiKey);
     }
 
     // Partition files into batches fitting within batchTokenLimit (approx 4 chars/token)

@@ -71,7 +71,7 @@ To prove that Reviba provides accurate, actionable code reviews beyond synthetic
   - **Root Cause**: The initial static rule pattern `const $SECRET = "..."` matched any constant string definition. It incorrectly flagged UI error messages as hardcoded credentials.
   - **Resolution**:
     1. Constrained Semgrep pattern to target identifier tokens matching `SECRET|TOKEN|API_KEY|PASSWORD|AUTH_KEY`.
-    2. Reviba's LLM reasoning tier (`ClaudeReviewClient`) cross-examines context and dismisses user-facing UI messages.
+    2. Reviba's LLM reasoning tier (`UniversalReviewClient` — Anthropic, OpenAI, NVIDIA NIM, Google, or custom OpenAI-compatible) cross-examines context and dismisses user-facing UI messages.
   - **Outcome**: False positives reduced from 3 to **0**.
 
 - **False Negative (Missed Issue)**:
@@ -91,5 +91,5 @@ To prove that Reviba provides accurate, actionable code reviews beyond synthetic
 ## 📈 Key Takeaways for Production Deployment
 
 1. **Static Analysis Alone is Noisy**: Naive AST or regex rules trigger high false-positive rates on normal strings and error messages.
-2. **Hybrid Verification Drives Precision**: The combination of Semgrep candidates + Claude reasoning + Ground Truth line verification eliminates hallucinations while catching true CVEs.
+2. **Hybrid Verification Drives Precision**: The combination of Semgrep candidates + multi-provider LLM reasoning + Ground Truth line verification eliminates hallucinations while catching true CVEs.
 3. **Multi-File Authorization Remains a Challenge**: Taint tracking across disparate route handlers and session stores requires deep AST context and full-repo indexing.

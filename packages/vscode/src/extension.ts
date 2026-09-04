@@ -11,7 +11,7 @@ import {
   type RevibaConfig
 } from '@reviba/core';
 import { AnalyzerRegistry, ASTContextExtractor } from '@reviba/analyzers';
-import { ClaudeReviewClient, MockReviewClient } from '@reviba/llm';
+import { MockReviewClient, UniversalReviewClient, type ProviderName } from '@reviba/llm';
 
 const DIAGNOSTIC_SOURCE = 'Reviba';
 let diagnosticCollection: vscode.DiagnosticCollection;
@@ -30,21 +30,10 @@ function findingToSeverity(severity: string): vscode.DiagnosticSeverity {
 }
 
 function buildConfig(workspaceDir: string): RevibaConfig {
-  const cfg = loadConfig(workspaceDir);
   const settings = vscode.workspace.getConfiguration('reviba');
 
-  const preset = settings.get<string>('preset', 'default');
-  cfg.preset = preset as RevibaConfig['preset'];
-
-  if (preset === 'cheap') {
-    cfg.model = 'claude-3-5-haiku-20241022';
-    cfg.confidenceThreshold = 0.8;
-    cfg.batchTokenLimit = 10000;
-  } else if (preset === 'thorough') {
-    cfg.model = 'claude-3-7-sonnet-20250219';
-    cfg.confidenceThreshold = 0.5;
-    cfg.batchTokenLimit = 20000;
-  }
+  const preset = settings.get<string>('preset', 'default') as RevibaConfig['preset'];
+  const cfg = loadConfig(workspaceDir, undefined, { preset });
 
   const minSev = settings.get<string>('minSeverity');
   if (minSev) cfg.minSeverity = minSev as RevibaConfig['minSeverity'];
@@ -54,7 +43,34 @@ function buildConfig(workspaceDir: string): RevibaConfig {
 
   if (settings.get<boolean>('redactSecrets')) cfg.redactSecrets = true;
 
+  const provider = settings.get<string>('provider');
+  if (provider) cfg.provider = provider as RevibaConfig['provider'];
+
+  const baseUrl = settings.get<string>('baseUrl');
+  if (baseUrl) cfg.baseUrl = baseUrl;
+
+  const model = settings.get<string>('model');
+  if (model) cfg.model = model;
+
   return cfg;
+}
+
+/** Resolve an API key for any supported provider (settings override env vars). */
+function resolveAnyApiKey(): string | undefined {
+  const settings = vscode.workspace.getConfiguration('reviba');
+  const explicit = settings.get<string>('apiKey');
+  if (explicit) return explicit;
+  // Legacy per-provider setting (back-compat)
+  const legacyAnthropic = settings.get<string>('anthropicApiKey');
+  return (
+    legacyAnthropic ||
+    process.env.ANTHROPIC_API_KEY ||
+    process.env.ANTHROPIC_AUTH_TOKEN ||
+    process.env.OPENAI_API_KEY ||
+    process.env.NVIDIA_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.REVIBA_API_KEY
+  );
 }
 
 async function runReview(
@@ -63,16 +79,16 @@ async function runReview(
   label = 'review'
 ): Promise<void> {
   const settings = vscode.workspace.getConfiguration('reviba');
-  const apiKey = settings.get<string>('anthropicApiKey') || process.env.ANTHROPIC_API_KEY;
+  const apiKey = resolveAnyApiKey();
   const isDryRun = settings.get<boolean>('dryRun') || !apiKey;
 
   if (!apiKey && !isDryRun) {
     vscode.window.showWarningMessage(
-      'Reviba: No ANTHROPIC_API_KEY found. Running in dry-run (static-only) mode.',
+      'Reviba: No AI provider API key found. Set one of ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN (+ ANTHROPIC_BASE_URL for gateways), OPENAI_API_KEY, NVIDIA_API_KEY, GOOGLE_API_KEY, or REVIBA_API_KEY (custom OpenAI-compatible endpoint). Running in dry-run (static-only) mode.',
       'Set API Key'
     ).then(action => {
       if (action === 'Set API Key') {
-        vscode.commands.executeCommand('workbench.action.openSettings', 'reviba.anthropicApiKey');
+        vscode.commands.executeCommand('workbench.action.openSettings', 'reviba.apiKey');
       }
     });
   }
@@ -88,7 +104,13 @@ async function runReview(
     );
     const llmRunner = isDryRun
       ? new MockReviewClient()
-      : new ClaudeReviewClient({ model: config.model, batchTokenLimit: config.batchTokenLimit });
+      : new UniversalReviewClient({
+          provider: config.provider as ProviderName | undefined,
+          apiKey,
+          model: config.model,
+          baseUrl: config.baseUrl,
+          batchTokenLimit: config.batchTokenLimit,
+        });
 
     const result: ReviewResult = await runReviewPipeline({
       workspaceDir,

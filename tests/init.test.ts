@@ -27,7 +27,9 @@ describe('runInit', () => {
     expect(fs.existsSync(workflowPath)).toBe(true);
 
     const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-    expect(config.model).toBe('claude-3-7-sonnet-20250219');
+    // Fresh projects leave model/provider unset so the provider default and
+    // REVIBA_MODEL/MODEL env resolution apply (multi-provider friendly).
+    expect(config.model).toBeUndefined();
     expect(config.cacheEnabled).toBe(true);
     expect(config.redactSecrets).toBe(true);
   });

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../logo/logo.png" alt="Reviba Logo" width="140"/>
+</p>
+
 # Example Custom Reviba Analyzer Plugin
 
 This directory contains a complete, working example of a third-party static analyzer plugin for Reviba that flags stray `console.log()` calls in modified lines.

@@ -14,7 +14,7 @@ import {
   type RevibaConfig
 } from '@reviba/core';
 import { AnalyzerRegistry, ASTContextExtractor } from '@reviba/analyzers';
-import { ClaudeReviewClient, MockReviewClient } from '@reviba/llm';
+import { ClaudeReviewClient, MockReviewClient, UniversalReviewClient } from '@reviba/llm';
 import {
   TerminalRenderer,
   MarkdownRenderer,
@@ -56,6 +56,8 @@ interface ReviewCmdOptions {
   quiet?: boolean;
   verbose?: boolean;
   preset?: 'default' | 'cheap' | 'thorough';
+  provider?: 'anthropic' | 'openai' | 'nvidia' | 'google' | 'custom';
+  baseUrl?: string;
 }
 
 program
@@ -69,7 +71,7 @@ program
   .option('-o, --output <file>', 'Save output report to file')
   .option('--min-severity <level>', 'Minimum severity: critical, warning, suggestion')
   .option('--confidence <number>', 'Minimum confidence threshold (0.0 to 1.0)')
-  .option('--dry-run', 'Run static analysis and simulated review without calling Anthropic API')
+  .option('--dry-run', 'Run static analysis and simulated review without calling any AI provider API')
   .option('-c, --config <path>', 'Custom path to reviba.config.json')
   .option('--pr <number>', 'GitHub Pull Request number to review')
   .option('--github-token <token>', 'GitHub personal access token (or GITHUB_TOKEN env)')
@@ -83,25 +85,19 @@ program
   .option('-q, --quiet', 'Minimal output showing only findings (suppresses banners and stats)')
   .option('-v, --verbose', 'Verbose output with execution breakdown and rule identifiers')
   .option('--preset <preset>', 'Configuration preset: default, cheap (Haiku+fast), thorough (deep analysis)')
+  .option('--provider <provider>', 'AI provider: anthropic, openai, nvidia, google, custom (default: auto-detect from env)')
+  .option('--base-url <url>', 'Custom API base URL for openai-compatible or self-hosted providers')
   .action(async (opts: ReviewCmdOptions) => {
     const startTime = Date.now();
     try {
       const workspaceDir = process.cwd();
-      const config: RevibaConfig = loadConfig(workspaceDir, opts.config);
-
-      // Apply preset first so individual flags can override
-      if (opts.preset) {
-        config.preset = opts.preset;
-        if (opts.preset === 'cheap') {
-          config.model = 'claude-3-5-haiku-20241022';
-          config.confidenceThreshold = 0.8;
-          config.batchTokenLimit = 10000;
-        } else if (opts.preset === 'thorough') {
-          config.model = 'claude-3-7-sonnet-20250219';
-          config.confidenceThreshold = 0.5;
-          config.batchTokenLimit = 20000;
-        }
-      }
+      // --preset flows into loadConfig so preset-implied model defaults stay
+      // weaker than an explicit file model or REVIBA_MODEL/MODEL env.
+      const config: RevibaConfig = loadConfig(
+        workspaceDir,
+        opts.config,
+        opts.preset ? { preset: opts.preset } : undefined
+      );
 
       if (opts.minSeverity) {
         config.minSeverity = opts.minSeverity;
@@ -120,6 +116,12 @@ program
       }
       if (opts.maxDiffSize) {
         config.maxDiffSize = parseInt(opts.maxDiffSize, 10);
+      }
+      if (opts.provider) {
+        config.provider = opts.provider;
+      }
+      if (opts.baseUrl) {
+        config.baseUrl = opts.baseUrl;
       }
 
       const analyzerRegistry = new AnalyzerRegistry();
@@ -148,25 +150,40 @@ program
         rawDiff = await gh.fetchPRDiff();
       }
 
-      // Initialize LLM Runner
-      const apiKey = process.env.ANTHROPIC_API_KEY;
-      const isDryRun = opts.dryRun || (!apiKey && !process.env.CI);
+      // Detect if any provider key is available
+      const hasAnyKey = Boolean(
+        process.env.ANTHROPIC_API_KEY ||
+        process.env.ANTHROPIC_AUTH_TOKEN ||
+        process.env.OPENAI_API_KEY ||
+        process.env.NVIDIA_API_KEY ||
+        process.env.GOOGLE_API_KEY ||
+        process.env.REVIBA_API_KEY
+      );
+      const isDryRun = opts.dryRun || (!hasAnyKey && !process.env.CI);
 
       if (isDryRun && !opts.dryRun && !opts.quiet) {
-        console.log(pc.yellow('Notice: ANTHROPIC_API_KEY not found. Running in dry-run / static verification mode.'));
+        console.log(pc.yellow(
+          'Notice: No AI provider API key found. Running in dry-run / static-only mode.\n' +
+          pc.dim('  Set ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY, or GOOGLE_API_KEY to enable LLM review.')
+        ));
       }
 
-      const llmRunner = isDryRun
-        ? new MockReviewClient()
-        : new ClaudeReviewClient({
-            model: config.model,
-            triageModel: config.triageModel,
-            batchTokenLimit: config.batchTokenLimit
-          });
+      const universalClient = new UniversalReviewClient({
+        provider: config.provider as any,
+        model: config.model,
+        baseUrl: config.baseUrl,
+        batchTokenLimit: config.batchTokenLimit,
+      });
 
-      if (!opts.quiet) {
-        console.log(pc.dim('Running Reviba review pipeline...'));
+      if (!opts.quiet && !isDryRun) {
+        const providerLabel = universalClient.provider.toUpperCase();
+        const resolvedModel = universalClient.describe().model;
+        console.log(pc.dim(`Running Reviba review pipeline via ${providerLabel} (${resolvedModel})...`));
+      } else if (!opts.quiet) {
+        console.log(pc.dim('Running Reviba review pipeline (static analysis only)...'));
       }
+
+      const llmRunner = isDryRun ? new MockReviewClient() : universalClient;
 
       const result = await runReviewPipeline({
         workspaceDir,
@@ -297,8 +314,9 @@ program
         console.error(pc.dim('  • Run "git init" to initialize a git repository here'));
         console.error(pc.dim('  • Or cd into your project repository before running reviba.\n'));
       } else if (msg.includes('Anthropic API key is not configured')) {
-        console.error(pc.red('\n✖ Reviba Error: Anthropic API key is not configured.'));
-        console.error(pc.dim('  • Set your key: export ANTHROPIC_API_KEY="sk-ant-..."'));
+        console.error(pc.red('\n✖ Reviba Error: No AI provider API key is configured.'));
+        console.error(pc.dim('  • Set ONE key: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY,'));
+        console.error(pc.dim('    GOOGLE_API_KEY, or REVIBA_API_KEY + REVIBA_BASE_URL (custom OpenAI-compatible endpoint)'));
         console.error(pc.dim('  • Or run in offline dry-run mode: reviba review --dry-run\n'));
       } else {
         console.error(pc.red(`\n✖ Reviba Error: ${msg}`));

@@ -1,5 +1,5 @@
 name: 'Reviba AI Code Review'
-description: 'AI-powered senior code review assistant combining static analysis (Semgrep, ESLint) and Claude LLM reasoning'
+description: 'AI-powered senior code review assistant combining static analysis (Semgrep, ESLint) with your choice of AI provider: Anthropic Claude, OpenAI GPT, NVIDIA NIM, Google Gemini, or any OpenAI-compatible endpoint'
 author: 'Reviba'
 branding:
   icon: 'check-circle'
@@ -7,8 +7,32 @@ branding:
 
 inputs:
   anthropic-api-key:
-    description: 'Anthropic Claude API key'
-    required: true
+    description: 'Anthropic Claude API key (provider: anthropic)'
+    required: false
+  openai-api-key:
+    description: 'OpenAI API key (provider: openai)'
+    required: false
+  nvidia-api-key:
+    description: 'NVIDIA NIM API key (provider: nvidia)'
+    required: false
+  google-api-key:
+    description: 'Google AI API key (provider: google)'
+    required: false
+  reviba-api-key:
+    description: 'API key for a custom OpenAI-compatible endpoint (provider: custom, requires base-url)'
+    required: false
+  provider:
+    description: 'AI provider to use: anthropic, openai, nvidia, google, custom (default: auto-detect from the provided API key)'
+    required: false
+    default: ''
+  model:
+    description: 'Model override for the selected provider (default: provider default, e.g. gpt-4o, meta/llama-3.1-70b-instruct, gemini-2.0-flash)'
+    required: false
+    default: ''
+  base-url:
+    description: 'Custom API base URL for OpenAI-compatible / self-hosted providers (e.g. http://localhost:11434/v1 for Ollama)'
+    required: false
+    default: ''
   github-token:
     description: 'GitHub token for PR comments (default: github.token)'
     required: false
@@ -44,6 +68,13 @@ runs:
       shell: bash
       env:
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+        NVIDIA_API_KEY: ${{ inputs.nvidia-api-key }}
+        GOOGLE_API_KEY: ${{ inputs.google-api-key }}
+        REVIBA_API_KEY: ${{ inputs.reviba-api-key }}
+        REVIBA_PROVIDER: ${{ inputs.provider }}
+        REVIBA_MODEL: ${{ inputs.model }}
+        REVIBA_BASE_URL: ${{ inputs.base-url }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
       run: |
@@ -57,8 +88,14 @@ runs:
           FAIL_FLAG="--no-fail-on-critical"
         fi
 
+        PROVIDER_ARG=""
+        if [ -n "${{ inputs.provider }}" ]; then
+          PROVIDER_ARG="--provider ${{ inputs.provider }}"
+        fi
+
         npx reviba review \
           $PR_ARG \
+          $PROVIDER_ARG \
           --format ${{ inputs.format }} \
           --min-severity ${{ inputs.min-severity }} \
           $FAIL_FLAG

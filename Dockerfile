@@ -31,8 +31,9 @@ COPY packages/cli/package.json packages/cli/
 # Install dependencies
 RUN pnpm install --frozen-lockfile=false
 
-# Copy source trees
+# Copy source trees + brand logo (referenced by HTML/Markdown reports as logo/logo.png)
 COPY packages/ packages/
+COPY logo/ ./logo/
 
 # Build all packages
 RUN pnpm run build

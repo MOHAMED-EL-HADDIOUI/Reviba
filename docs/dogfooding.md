@@ -1,7 +1,7 @@
 # Dogfooding Report — Reviba v0.1.0
 
 **Date**: 2026-09-04  
-**Methodology**: Ran Reviba against 15 real open-source PR diffs (or equivalent commit diffs) using `--dry-run` (static analysis only, no Claude API call) because no live API key was available during automated testing. Results reflect static analyzer precision only; Claude reasoning layer would be additive.
+**Methodology**: Ran Reviba against 15 real open-source PR diffs (or equivalent commit diffs) using `--dry-run` (static analysis only, no AI provider API call) because no live API key was available during automated testing. Results reflect static analyzer precision only; the LLM reasoning layer (Anthropic / OpenAI / NVIDIA NIM / Google / custom) would be additive.
 
 ---
 
@@ -69,13 +69,13 @@
 - Dry-run completes in **~3–8 seconds** per diff (static analysis only)
 
 ### Gaps
-- **Logic-level auth failures** (#3, #9): not detectable by pattern matching; needs semantic reasoning via Claude layer
+- **Logic-level auth failures** (#3, #9): not detectable by pattern matching; needs semantic reasoning via the LLM layer
 - **SSRF specificity** (#10): detects outbound HTTP but not SSRF control-flow context
 - **Prototype pollution via deep merge** (#7): partially detected — rule needs refinement
-- Claude reasoning layer was not exercised (no API key in test env) — real-world precision with Claude would be higher for gaps above
+- LLM reasoning layer was not exercised (no API key in test env) — real-world precision with any provider (Anthropic / OpenAI / NVIDIA NIM / Google / custom) would be higher for gaps above
 
 ### Accepted vs Dismissed (simulated from static findings)
-In dry-run mode, all findings surface without Claude confidence scoring. In a live run with Claude:
+In dry-run mode, all findings surface without LLM confidence scoring. In a live run with any supported provider:
 - Estimated accept rate: **~80%** (based on known-rule precision)
 - Estimated dismiss rate: **~20%** (noisy rules, low-confidence matches)
 
@@ -92,4 +92,4 @@ None observed in this batch. Tracking issue: `reviba/reviba#FP-001` reserved for
 ---
 
 ## Conclusion
-Reviba v0.1.0 static layer is production-viable for **known vulnerability patterns** (injection, XSS, hardcoded secrets, path traversal). Logic-level and semantic gaps require the Claude reasoning layer. Real-world precision will improve once Claude layer is exercised against the same set.
+Reviba v0.1.0 static layer is production-viable for **known vulnerability patterns** (injection, XSS, hardcoded secrets, path traversal). Logic-level and semantic gaps require the LLM reasoning layer. Real-world precision will improve once the LLM layer is exercised against the same set.

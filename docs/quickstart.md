@@ -1,5 +1,9 @@
 # 🚀 5-Minute Quickstart: Your First Reviba Review
 
+<p align="center">
+  <img src="../logo/logo.png" alt="Reviba Logo" width="160"/>
+</p>
+
 This guide is 100% copy-pasteable and assumes zero prior setup. In under 5 minutes, you will initialize Reviba, review code, see a detected security flaw, and dismiss an intentional warning.
 
 ---
@@ -8,7 +12,16 @@ This guide is 100% copy-pasteable and assumes zero prior setup. In under 5 minut
 
 - **Node.js**: >= 20.0.0 (`node -v`)
 - **Git**: (`git --version`)
-- *(Optional)* Anthropic API Key for live Claude reasoning (`export ANTHROPIC_API_KEY="sk-ant-..."`). Reviba automatically runs in offline dry-run mode if no key is provided.
+- *(Optional)* One AI provider key for live LLM reasoning. Set **one** of:
+  | Provider | Env var | Example |
+  |----------|-----------|---------|
+  | Anthropic | `ANTHROPIC_API_KEY` | `export ANTHROPIC_API_KEY="sk-ant-..."` |
+  | OpenAI | `OPENAI_API_KEY` | `export OPENAI_API_KEY="sk-..."` |
+  | NVIDIA NIM | `NVIDIA_API_KEY` | `export NVIDIA_API_KEY="nvapi-..."` |
+  | Google AI | `GOOGLE_API_KEY` | `export GOOGLE_API_KEY="AIza..."` |
+  | Custom (any OpenAI-compatible API: Ollama, vLLM, LM Studio, ...) | `REVIBA_API_KEY` + `REVIBA_BASE_URL` | `export REVIBA_BASE_URL="http://localhost:11434/v1"` |
+
+  Reviba automatically runs in offline dry-run mode if no key is provided.
 
 ---
 
@@ -62,7 +75,7 @@ npx reviba review --stats
 ### What happens:
 1. **Static Analysis Layer**: Semgrep detects the hardcoded credential pattern and async `forEach` antipattern.
 2. **AST Context Extraction**: Identifies the enclosing `checkAccess` and `processUsers` function boundaries.
-3. **Claude Reasoning Layer**: Evaluates reachability, severity, and context.
+3. **LLM Reasoning Layer** (Anthropic Claude, OpenAI GPT, NVIDIA NIM, Google Gemini, or your custom OpenAI-compatible model): Evaluates reachability, severity, and context.
 4. **Anti-Hallucination Verifier**: Validates cited lines and code snippets against physical files on disk.
 5. **Output**: A color-coded terminal report with exact line numbers, explanations, and suggested fixes.
 
@@ -92,4 +105,4 @@ Run the built-in diagnostic tool to verify your local environment:
 npx reviba doctor
 ```
 
-🎉 **Congratulations!** You've completed the Reviba quickstart. To set up automated pull request reviews on GitHub, add `ANTHROPIC_API_KEY` to your GitHub Repository Secrets; the workflow at `.github/workflows/reviba.yml` handles the rest.
+🎉 **Congratulations!** You've completed the Reviba quickstart. To set up automated pull request reviews on GitHub, add your provider API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `NVIDIA_API_KEY`, or `GOOGLE_API_KEY`) to your GitHub Repository Secrets; the workflow at `.github/workflows/reviba.yml` handles the rest.

@@ -1,26 +1,78 @@
-# ⚡ Reviba: AI-Powered Senior Code Review Assistant
+<p align="center">
+  <img src="logo/logo.png" alt="Reviba Logo" width="220"/>
+</p>
 
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.0.0-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Semgrep](https://img.shields.io/badge/Static%20Analysis-Semgrep%20%2B%20ESLint-4B32C3)](https://semgrep.dev/)
-[![Claude](https://img.shields.io/badge/LLM-Claude%203.7%20Sonnet-D97706)](https://anthropic.com/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<h1 align="center">Reviba — AI-Powered Senior Code Review</h1>
 
-> **Reviba is NOT a code generator.** Its sole purpose is to deeply review existing code: finding logic bugs, security vulnerabilities, and architectural anti-patterns while giving structured, explainable feedback like a senior staff engineer conducting a PR review.
+<p align="center">
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%3E%3D20.0.0-339933?logo=node.js&logoColor=white" alt="Node.js"/></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white" alt="TypeScript"/></a>
+  <a href="https://semgrep.dev/"><img src="https://img.shields.io/badge/Static%20Analysis-Semgrep%20%2B%20ESLint-4B32C3" alt="Semgrep"/></a>
+  <img src="https://img.shields.io/badge/AI-Anthropic%20%7C%20OpenAI%20%7C%20NVIDIA%20NIM%20%7C%20Google%20AI-8B5CF6" alt="Multi-provider AI"/>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License"/></a>
+</p>
+
+<p align="center">
+  <b>Works with any OpenAI-compatible AI provider — Anthropic Claude, OpenAI GPT-4o, NVIDIA NIM, Google Gemini, or your own self-hosted model.</b>
+</p>
+
+> **Reviba is NOT a code generator.** It deeply reviews existing code — finding logic bugs, security vulnerabilities, and architectural anti-patterns — giving structured, explainable feedback like a senior staff engineer on a PR review.
+
+---
+
+## 🤖 AI Provider Support
+
+Reviba auto-detects your provider from environment variables. Set **one** of:
+
+| Provider | Environment Variable | Default Model |
+|----------|---------------------|---------------|
+| **Anthropic** (default) | `ANTHROPIC_API_KEY` | `claude-3-7-sonnet-20250219` |
+| **OpenAI** | `OPENAI_API_KEY` | `gpt-4o` |
+| **NVIDIA NIM** | `NVIDIA_API_KEY` | `meta/llama-3.1-70b-instruct` |
+| **Google AI** | `GOOGLE_API_KEY` | `gemini-2.0-flash` |
+| **Custom / Self-hosted** | `REVIBA_API_KEY` + `REVIBA_BASE_URL` | any OpenAI-compat model (Ollama, vLLM, LM Studio, Together AI, OpenRouter, self-hosted) |
+
+Override at runtime:
+```bash
+# Use OpenAI GPT-4o
+OPENAI_API_KEY=sk-... reviba review --provider openai
+
+# Use NVIDIA NIM (Llama 3.1 70B)
+NVIDIA_API_KEY=nvapi-... reviba review --provider nvidia --model meta/llama-3.1-70b-instruct
+
+# Use Google Gemini 2.0 Flash
+GOOGLE_API_KEY=AIza... reviba review --provider google --model gemini-2.0-flash
+
+# Use local Ollama (OpenAI-compat endpoint)
+reviba review --provider custom --base-url http://localhost:11434/v1 --model llama3.1 --dry-run
+```
+
+**Anthropic-compatible gateway** (e.g. TokenRouter serving third-party models) — no code change needed, just point the Anthropic provider at the gateway:
+
+```bash
+export ANTHROPIC_BASE_URL="https://api.tokenrouter.com"
+export ANTHROPIC_AUTH_TOKEN="<your-gateway-token>"
+export MODEL="z-ai/glm-5.3-free"
+reviba review --stats
+```
+
+Model resolution order (all providers): `reviba.config.json` `model` > `REVIBA_MODEL` > `MODEL` > preset-implied default (`--preset`) > provider default. Provider selection: `--provider` / `--base-url` flags > `REVIBA_PROVIDER` > config file > first matching API key in env.
 
 ---
 
 ## 🌟 Key Capabilities
 
-- **Hybrid Ground-Truth Pipeline**: Combines deterministic static analysis (Semgrep, ESLint) and AST context extraction with Claude 3.7 reasoning to eliminate LLM hallucinations.
-- **Anti-Hallucination Grounding Engine**: Discards findings citing non-existent lines or fabricated files by cross-verifying citations against physical disk and diff hunk ranges.
-- **Multi-Language Support**: Built-in rules and syntactic extractors for **Python**, **TypeScript / JavaScript**, **Go**, and **Java**.
-- **Response Hunk Caching**: Hashed response cache (`.reviba/cache/`) avoids re-sending unchanged hunks on repeated runs to slash latency and API costs.
-- **Resilience & Rate-Limiting**: Exponential backoff with jitter on 429s and 5xx errors; circuit breaker prevents crashes when analyzers are unavailable.
-- **Security-First**: Default deny-list prevents secrets/credentials (`.env`, `*.pem`, `id_rsa*`) from leaving the local machine; optional `--redact` mode masks tokens before sending to LLM.
-- **Persistent Dismissal Memory**: Dismiss false positives or accepted risks with `reviba dismiss <id> --reason "..."`; Reviba remembers across reviews in `.reviba/state.json`.
-- **Live GitHub PR Bot**: Deduplicated inline PR comments (`<!-- reviba-finding-id: <hash> -->`) that update existing review threads instead of spamming duplicates.
-- **Multi-Format Reports**: Terminal (ANSI), Markdown, SARIF v2.1.0 (GitHub Code Scanning), and self-contained interactive HTML dashboards.
+- **Multi-Provider AI**: Anthropic Claude, OpenAI, NVIDIA NIM, Google Gemini — or any OpenAI-compatible endpoint. Zero code change needed.
+- **Hybrid Ground-Truth Pipeline**: Combines Semgrep + ESLint static analysis and AST context extraction with LLM reasoning to eliminate hallucinations.
+- **Anti-Hallucination Grounding Engine**: Discards findings citing non-existent lines or fabricated files by cross-verifying against disk and diff hunk ranges.
+- **Multi-Language Support**: Python, TypeScript/JavaScript, Go, Java — with built-in security rules.
+- **Response Hunk Caching**: `.reviba/cache/` avoids re-sending unchanged hunks on repeat runs.
+- **Resilience**: Exponential backoff + circuit breaker on 429s and transient errors.
+- **Security-First**: Deny-list blocks secrets/keys from leaving the machine; `--redact` masks tokens before LLM calls.
+- **Preset System**: `--preset cheap` (fast + low-cost), `--preset thorough` (deep analysis), `--preset default`.
+- **Live GitHub PR Bot**: Deduplicated inline PR comments that update existing threads.
+- **Multi-Format Reports**: Terminal (ANSI), Markdown, SARIF v2.1.0, interactive HTML.
+- **VS Code Extension**: Inline squiggles + Problems panel via `reviba-vscode` (alpha).
 
 ---
 
@@ -28,14 +80,19 @@
 
 ### 1. Run without installing (`npx`)
 ```bash
-# Review current unstaged or staged git changes
-export ANTHROPIC_API_KEY="your-anthropic-key"
+# Anthropic Claude (default)
+export ANTHROPIC_API_KEY="sk-ant-..."
 npx reviba review
 
-# Review against main branch with performance stats
-npx reviba review --base main --stats
+# OpenAI GPT-4o
+export OPENAI_API_KEY="sk-..."
+npx reviba review --provider openai
 
-# Offline / Dry-run verification (no LLM API key required)
+# NVIDIA NIM (free tier available)
+export NVIDIA_API_KEY="nvapi-..."
+npx reviba review --provider nvidia
+
+# No API key — static analysis only
 npx reviba review --dry-run
 ```
 
@@ -43,10 +100,10 @@ npx reviba review --dry-run
 ```bash
 npx reviba init
 ```
-This generates:
-- `reviba.config.json`: Project configuration (thresholds, analyzers, rules)
-- `.reviba/ignore`: Gitignore-style path exclusion list
-- `.github/workflows/reviba.yml`: Ready-to-use GitHub Action for PR reviews
+Generates:
+- `reviba.config.json`: project config (provider, model, thresholds, analyzers)
+- `.reviba/ignore`: gitignore-style exclusion list
+- `.github/workflows/reviba.yml`: ready-to-use GitHub Action
 
 ---
 
@@ -168,7 +225,12 @@ jobs:
 
       - name: Run Reviba Review
         env:
+          # Pick ONE provider key: Anthropic, OpenAI, NVIDIA NIM, Google AI,
+          # or REVIBA_API_KEY + REVIBA_BASE_URL for any OpenAI-compatible endpoint
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npx reviba review \
@@ -191,7 +253,7 @@ jobs:
 
 | Capability | Raw Semgrep / ESLint | GitHub Copilot PR Review | Manual Senior Review | **Reviba** |
 |:---|:---:|:---:|:---:|:---:|
-| **Underlying Engine** | Lexical AST patterns | Raw LLM prompt | Human engineering judgment | **Hybrid: Semgrep AST + Claude 3.7 + Ground Truth Verifier** |
+| **Underlying Engine** | Lexical AST patterns | Raw LLM prompt | Human engineering judgment | **Hybrid: Semgrep AST + your LLM (Claude / GPT / NIM / Gemini) + Ground Truth Verifier** |
 | **False Positive Rate** | High (flags normal strings & test fixtures) | Medium (hallucinates APIs & invalid lines) | Low | **Ultra-Low** (Eliminated via LLM reasoning & grounding) |
 | **Hallucination Risk** | Zero | High (cites phantom lines) | Zero | **Zero** (Anti-hallucination engine discards ungrounded lines) |
 | **Syntactic Context** | Single rule boundary | Truncated diff chunk | Full codebase understanding | **Enclosing AST blocks (classes, functions, interfaces)** |

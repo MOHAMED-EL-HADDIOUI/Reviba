@@ -3,6 +3,7 @@
   "minSeverity": "suggestion",
   "confidenceThreshold": 0.6,
   "failOnSeverity": "critical",
+  "provider": "anthropic",
   "model": "claude-3-7-sonnet-20250219",
   "maxFiles": 50,
   "maxDiffSize": 512000,

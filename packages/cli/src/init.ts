@@ -13,7 +13,6 @@ const DEFAULT_CONFIG_CONTENT = `{
   "minSeverity": "suggestion",
   "confidenceThreshold": 0.6,
   "failOnSeverity": "critical",
-  "model": "claude-3-7-sonnet-20250219",
   "maxFiles": 50,
   "maxDiffSize": 512000,
   "batchTokenLimit": 15000,
@@ -100,7 +99,13 @@ jobs:
 
       - name: Run Reviba Review
         env:
+          # Pick ONE provider key: Anthropic Claude, OpenAI GPT, NVIDIA NIM,
+          # Google Gemini, or REVIBA_API_KEY + REVIBA_BASE_URL for any
+          # OpenAI-compatible endpoint (Ollama, vLLM, Together AI, ...).
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
+          NVIDIA_API_KEY: \${{ secrets.NVIDIA_API_KEY }}
+          GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
           npx reviba review \\
@@ -154,7 +159,8 @@ export function runInit(options: InitOptions = {}, workspaceDir: string = proces
 
   console.log(pc.bold(pc.green('\n🎉 Reviba successfully initialized!')));
   console.log(pc.dim('Next steps:'));
-  console.log(pc.dim('  1. Set your ANTHROPIC_API_KEY environment variable.'));
+  console.log(pc.dim('  1. Set ONE provider API key: ANTHROPIC_API_KEY, OPENAI_API_KEY, NVIDIA_API_KEY,'));
+  console.log(pc.dim('     GOOGLE_API_KEY, or REVIBA_API_KEY + REVIBA_BASE_URL for any OpenAI-compatible endpoint.'));
   console.log(pc.dim('  2. Run a review on current git changes with: reviba review --stats'));
-  console.log(pc.dim('  3. In GitHub Settings, add ANTHROPIC_API_KEY to Repository Secrets.\n'));
+  console.log(pc.dim('  3. In GitHub Settings, add your provider key to Repository Secrets.\n'));
 }

@@ -26,7 +26,7 @@ export const FindingSchema = z.object({
   explanation: z.string().describe('Technical explanation of the issue and why it matters'),
   suggested_fix: z.string().optional().describe('Code snippet fixing the problem'),
   confidence: z.number().min(0).max(1).describe('Confidence score from 0.0 to 1.0'),
-  source: z.enum(['semgrep', 'eslint', 'claude', 'hybrid']).default('claude'),
+  source: z.enum(['semgrep', 'eslint', 'claude', 'hybrid', 'openai', 'nvidia', 'google', 'custom']).default('claude'),
   rule_id: z.string().optional().describe('Static analyzer or linter rule ID, if applicable'),
   code_snippet: z.string().optional().describe('Original code excerpt at the finding location'),
   status: FindingStatusSchema.default('active'),
@@ -124,11 +124,13 @@ export interface RevibaTimeouts {
 
 export interface RevibaConfig {
   preset?: 'default' | 'cheap' | 'thorough';
+  provider?: 'anthropic' | 'openai' | 'nvidia' | 'google' | 'custom';
+  model?: string;
+  baseUrl?: string;
+  triageModel?: string;
   minSeverity?: Severity;
   confidenceThreshold?: number;
   failOnSeverity?: Severity;
-  model?: string;
-  triageModel?: string;
   maxFiles?: number;
   maxDiffSize?: number;
   batchTokenLimit?: number;

@@ -1,5 +1,9 @@
 # Triage Process — Reviba
 
+<p align="center">
+  <img src="../logo/logo.png" alt="Reviba Logo" width="160"/>
+</p>
+
 **Version**: v0.1.0+  
 **Owner**: Core maintainers  
 
@@ -43,7 +47,7 @@ When a user reports Reviba missed a real bug:
 
 - Label: `false-negative`
 - Add a test fixture diff in `tests/fixtures/fn-NNN/` demonstrating the missed case
-- Add or improve Semgrep rule / Claude prompt to catch it
+- Add or improve Semgrep rule / LLM prompt to catch it
 - Verify fix with `pnpm test`
 
 ---
@@ -56,9 +60,9 @@ Based on dogfooding results (see [`docs/dogfooding.md`](./dogfooding.md)):
 
 | Item | Priority | Source |
 |------|----------|--------|
-| Improve logic-level auth gap detection via Claude prompt engineering | P1 | Dogfooding #3, #9 |
+| Improve logic-level auth gap detection via LLM prompt engineering | P1 | Dogfooding #3, #9 |
 | Tighten prototype pollution rule (partial hit on #7) | P1 | Dogfooding #7 |
-| SSRF-specific Claude prompt heuristic | P1 | Dogfooding #10 |
+| SSRF-specific LLM prompt heuristic | P1 | Dogfooding #10 |
 | VS Code extension: auto-review on save (opt-in) | P2 | Phase 6 feature |
 | VS Code extension: code action to dismiss finding | P2 | Phase 6 feature |
 | `reviba review --watch` mode (re-run on file save in terminal) | P2 | User request |
@@ -67,7 +71,7 @@ Based on dogfooding results (see [`docs/dogfooding.md`](./dogfooding.md)):
 | Support `.reviba/rules/` directory for custom Semgrep rules | P2 | Extensibility |
 
 ### Explicitly out of scope for v0.2.0
-- LLM providers other than Anthropic (deferred to v0.3.0)
+- New LLM providers beyond the supported five (anthropic, openai, nvidia, google, custom OpenAI-compatible)
 - Full IDE support beyond VS Code (deferred)
 - Auto-fix / code patching (deferred — high false-fix risk)
 
@@ -77,7 +81,7 @@ Based on dogfooding results (see [`docs/dogfooding.md`](./dogfooding.md)):
 
 | Release | Target | Scope |
 |---------|--------|-------|
-| v0.1.0 | 2026-09-04 | Public launch — full pipeline, static + Claude, caching, GitHub bot, VS Code ext |
+| v0.1.0 | 2026-09-04 | Public launch — full pipeline, static + multi-provider LLM, caching, GitHub bot, VS Code ext |
 | v0.1.x patch | As needed | Bug fixes, rule improvements, FP fixes |
 | v0.2.0 | 2026-10-01 (target) | Items above + community feedback |
 

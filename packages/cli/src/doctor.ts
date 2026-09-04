@@ -96,25 +96,45 @@ export async function runDoctor(workspaceDir: string = process.cwd()): Promise<b
     });
   }
 
-  // 5. Anthropic Claude API Key
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (apiKey && apiKey.startsWith('sk-ant-')) {
+  // 5. AI Provider API Key (user picks ONE: Anthropic, OpenAI, NVIDIA NIM,
+  //    Google AI, or a custom OpenAI-compatible endpoint)
+  const providerKeys: Array<{ provider: string; envVar: string; value?: string }> = [
+    { provider: 'Anthropic (Claude)', envVar: 'ANTHROPIC_API_KEY', value: process.env.ANTHROPIC_API_KEY },
+    { provider: 'Anthropic-compatible gateway', envVar: 'ANTHROPIC_AUTH_TOKEN', value: process.env.ANTHROPIC_AUTH_TOKEN },
+    { provider: 'OpenAI (GPT)', envVar: 'OPENAI_API_KEY', value: process.env.OPENAI_API_KEY },
+    { provider: 'NVIDIA NIM', envVar: 'NVIDIA_API_KEY', value: process.env.NVIDIA_API_KEY },
+    { provider: 'Google AI (Gemini)', envVar: 'GOOGLE_API_KEY', value: process.env.GOOGLE_API_KEY },
+    { provider: 'Custom (OpenAI-compatible)', envVar: 'REVIBA_API_KEY', value: process.env.REVIBA_API_KEY },
+  ];
+  const configured = providerKeys.filter((k) => Boolean(k.value));
+  if (configured.length > 0) {
+    const names = configured.map((k) => k.provider).join(', ');
+    const first = configured[0].value!;
     checks.push({
-      title: 'Anthropic API Key',
+      title: 'AI Provider API Key',
       status: 'pass',
-      detail: `Configured (${apiKey.slice(0, 10)}...${apiKey.slice(-4)})`
+      detail: `Configured provider(s): ${names} via ${configured.map((k) => k.envVar).join(', ')} (${first.slice(0, 10)}...${first.slice(-4)})`
     });
-  } else if (apiKey) {
-    checks.push({
-      title: 'Anthropic API Key',
-      status: 'pass',
-      detail: 'Configured via ANTHROPIC_API_KEY'
-    });
+    if (configured.some((k) => k.envVar === 'REVIBA_API_KEY') && !process.env.REVIBA_BASE_URL) {
+      checks.push({
+        title: 'Custom Provider Base URL',
+        status: 'warn',
+        detail: 'REVIBA_API_KEY is set but REVIBA_BASE_URL is missing (required for custom OpenAI-compatible endpoints).'
+      });
+    }
+    const gatewayBaseUrl = process.env.ANTHROPIC_BASE_URL || process.env.REVIBA_BASE_URL;
+    if (gatewayBaseUrl) {
+      checks.push({
+        title: 'Gateway Base URL Override',
+        status: 'pass',
+        detail: `Requests routed via ${gatewayBaseUrl} (${process.env.ANTHROPIC_BASE_URL ? 'ANTHROPIC_BASE_URL' : 'REVIBA_BASE_URL'})`
+      });
+    }
   } else {
     checks.push({
-      title: 'Anthropic API Key',
+      title: 'AI Provider API Key',
       status: 'warn',
-      detail: 'Not set. Reviba will run in offline dry-run / static verification mode.'
+      detail: 'Not set. Set ONE of ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN (+ ANTHROPIC_BASE_URL for gateways), OPENAI_API_KEY, NVIDIA_API_KEY, GOOGLE_API_KEY, or REVIBA_API_KEY (+ REVIBA_BASE_URL). Reviba will run in offline dry-run / static verification mode.'
     });
   }
 

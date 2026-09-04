@@ -1,5 +1,9 @@
 # Show HN: Reviba – An AI Code Review Assistant Built on Ground-Truth Static Analysis
 
+<p align="center">
+  <img src="../logo/logo.png" alt="Reviba Logo" width="160"/>
+</p>
+
 Hey HN,
 
 I built **Reviba** ([github.com/reviba/reviba](https://github.com/reviba/reviba)), an open-source CLI and GitHub PR review assistant. 
@@ -10,7 +14,7 @@ Most LLM-based code reviewers hallucinate non-existent line numbers, fabricate A
 Reviba combines both into a hybrid pipeline:
 1. **Deterministic Static Analysis**: Runs Semgrep and linters over modified lines to establish ground-truth candidates.
 2. **AST Context Extraction**: Extracts surrounding function and class boundaries across TypeScript, Python, Go, and Java so the model understands the surrounding context.
-3. **Claude Reasoning Layer**: Evaluates reachability, severity, and context like a senior staff engineer.
+3. **LLM Reasoning Layer** (your choice: Anthropic Claude, OpenAI GPT, NVIDIA NIM, Google Gemini, or any OpenAI-compatible endpoint): Evaluates reachability, severity, and context like a senior staff engineer.
 4. **Anti-Hallucination Grounding Engine**: Every finding cited by the LLM is verified against the physical file on disk and diff boundaries before it can be reported. Any fabricated citation is dropped.
 5. **Persistent State Memory**: Dismiss false positives or accepted risks with `reviba dismiss <id> --reason "..."`. Reviba remembers across commits and PR pushes.
 
@@ -47,8 +51,8 @@ Detailed methodology and findings are documented in [`docs/validation.md`](https
 ### Try It in 30 Seconds
 
 ```bash
-# In any git repository with uncommitted or staged changes:
-export ANTHROPIC_API_KEY="sk-ant-..."
+# In any git repository with uncommitted or staged changes (pick ONE provider key):
+export ANTHROPIC_API_KEY="sk-ant-..."   # or OPENAI_API_KEY, NVIDIA_API_KEY, GOOGLE_API_KEY
 npx reviba review --stats
 
 # Or try offline dry-run mode (no API key needed):

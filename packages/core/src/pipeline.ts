@@ -58,6 +58,8 @@ export interface LLMReviewRunner {
   }>;
 }
 
+export type ReviewPhase = 'diff' | 'static' | 'context' | 'llm' | 'verify' | 'done';
+
 export interface RunReviewOptions {
   workspaceDir: string;
   diffOptions?: GetDiffOptions;
@@ -73,6 +75,8 @@ export interface RunReviewOptions {
   dryRun?: boolean;
   /** Stated intent (commit message / PR description) for the opt-in intent-match pass. */
   intentCheck?: string;
+  /** Called as each phase starts (powers CLI progress display). Never throws. */
+  onPhase?: (phase: ReviewPhase) => void;
 }
 
 const SEVERITY_WEIGHTS: Record<Severity, number> = {
@@ -80,6 +84,15 @@ const SEVERITY_WEIGHTS: Record<Severity, number> = {
   warning: 2,
   suggestion: 1
 };
+
+/** Invoke the progress hook without ever breaking the review. */
+function emitPhase(options: RunReviewOptions, phase: ReviewPhase): void {
+  try {
+    options.onPhase?.(phase);
+  } catch {
+    // Progress display must never fail a review.
+  }
+}
 
 interface TokenUsage {
   inputTokens: number;
@@ -126,6 +139,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
   let truncationNotice: string | undefined;
 
   // 1. Extract Git Diff
+  emitPhase(options, 'diff');
   let { diffText, files } = await extractGitDiff({
     workspaceDir,
     ...diffOptions
@@ -136,7 +150,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
   const diffByteLength = Buffer.byteLength(diffText, 'utf-8');
   if (diffByteLength > maxDiffSize) {
     truncationNotice = `Diff size (${(diffByteLength / 1024).toFixed(0)} KB) exceeded max limit of ${(maxDiffSize / 1024).toFixed(0)} KB. Diff truncated for review.`;
-    console.warn(`[Reviba Guard] ${truncationNotice}`);
+    logger.warn(`[Reviba Guard] ${truncationNotice}`);
     diffText = diffText.slice(0, maxDiffSize) + '\n\n... [Diff truncated by Reviba due to size limit]';
   }
 
@@ -166,6 +180,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
 
   // If no files changed, return empty result
   if (changedFiles.length === 0) {
+    emitPhase(options, 'done');
     return {
       timestamp: new Date().toISOString(),
       filesReviewed: [],
@@ -219,6 +234,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
   // 3. Run Static Analyzers
   let staticFindings: Finding[] = [];
   if (options.staticRunner) {
+    emitPhase(options, 'static');
     staticFindings = await options.staticRunner.run(
       changedFiles,
       workspaceDir,
@@ -240,6 +256,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
   // 4. Extract AST Surrounding Context for Changed Hunks
   const astContexts: EnclosingContext[] = [];
   if (options.contextExtractor && config.analyzers?.treeSitter?.enabled !== false) {
+    emitPhase(options, 'context');
     for (const [filePath, ranges] of fileLineFilters.entries()) {
       const contexts = options.contextExtractor.extract(filePath, workspaceDir, ranges);
       astContexts.push(...contexts);
@@ -288,6 +305,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
   // If there are uncached files and an LLM runner is configured, run LLM.
   // Depth "quick" skips the LLM entirely: static findings only, zero tokens.
   if (options.llmRunner && uncachedFiles.length > 0 && config.depth !== 'quick') {
+    emitPhase(options, 'llm');
     const uncachedPaths = uncachedFiles
       .map((f) => (f.to || f.from || '').replace(/^[ab]\//, '').replace(/\\/g, '/'));
     const relevantStatic = staticFindings.filter((sf) =>
@@ -379,6 +397,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
   }
 
   // 5.5 Ground Truth Verification: discard hallucinations that cite nonexistent lines/files or fabricated code
+  emitPhase(options, 'verify');
   const { verified: verifiedLLMFindings, ungroundedDiscarded } = filterGroundedFindings(
     rawFindings,
     workspaceDir,
@@ -387,7 +406,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
 
   if (ungroundedDiscarded.length > 0) {
     for (const item of ungroundedDiscarded) {
-      console.warn(
+      logger.warn(
         `[Reviba Grounding] Discarded ungrounded finding: ${item.finding.file}:${item.finding.line_start} - ${item.reason}`
       );
     }
@@ -495,7 +514,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
       directiveFindings = suppression.kept;
       suppressedByDirectiveCount = suppression.suppressedCount;
       for (const warning of suppression.warnings) {
-        console.warn(`[Reviba Directives] ${warning}`);
+        logger.warn(`[Reviba Directives] ${warning}`);
       }
     } catch {
       // Fail closed on any unexpected error.
@@ -569,6 +588,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
   }
 
   const executionTimeMs = Date.now() - startTime;
+  emitPhase(options, 'done');
   const stats: ReviewStats = {
     inputTokens: llmUsage.inputTokens,
     outputTokens: llmUsage.outputTokens,

@@ -9,6 +9,7 @@ import {
   runReviewPipeline,
   StateStore,
   TelemetryClient,
+  setLogLevel,
   type ReviewResult,
   type Severity,
   type RevibaConfig
@@ -26,6 +27,7 @@ import { runInit, type InitOptions } from './init.js';
 import { runDoctor } from './doctor.js';
 import { runFeedbackCommand, type FeedbackOptions } from './feedback.js';
 import { createWatcher } from './watch.js';
+import { createPhaseSpinner } from './progress.js';
 import { resolveIntentText } from './intent.js';
 import {
   resolveConfigPath,
@@ -132,6 +134,19 @@ program
  */
 async function executeReview(opts: ReviewCmdOptions): Promise<number> {
     const startTime = Date.now();
+    // Phase spinner (stderr only, TTY-gated): stopped at every exit point.
+    const progress = createPhaseSpinner(!opts.quiet && process.stderr.isTTY === true);
+    const finish = (code: number): number => {
+      progress.stop();
+      return code;
+    };
+    // Library diagnostics follow CLI verbosity: --verbose shows debug,
+    // --quiet silences everything below errors.
+    if (opts.verbose) {
+      setLogLevel('debug');
+    } else if (opts.quiet) {
+      setLogLevel('error');
+    }
     try {
       const workspaceDir = process.cwd();
       // --preset flows into loadConfig so preset-implied model defaults stay
@@ -172,7 +187,7 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
       if (opts.depth) {
         if (!['quick', 'standard', 'deep'].includes(opts.depth)) {
           console.error(pc.red(`Error: Invalid --depth "${opts.depth}". Choose quick, standard, or deep.`));
-          return 1;
+          return finish(1);
         }
         config.depth = opts.depth as 'quick' | 'standard' | 'deep';
       } else if (opts.local) {
@@ -192,13 +207,20 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
       // Handle GitHub PR mode
       if (opts.pr) {
         prNumber = parseInt(opts.pr, 10);
+        if (opts.githubToken) {
+          // CLI args are visible in process listings and shell history;
+          // nudge toward the env var without breaking the flag.
+          console.error(
+            pc.yellow('Warning: --github-token exposes the token to other local users via process listings; prefer the GITHUB_TOKEN environment variable.')
+          );
+        }
         const token = opts.githubToken || process.env.GITHUB_TOKEN;
         const repoStr = opts.githubRepo || process.env.GITHUB_REPOSITORY;
 
         if (!token || !repoStr) {
           console.error(pc.red('Error: Both GITHUB_TOKEN and GITHUB_REPOSITORY are required for --pr reviews.'));
           console.error(pc.dim('  • Set via environment: export GITHUB_TOKEN="..." export GITHUB_REPOSITORY="owner/repo"'));
-          return 1;
+          return finish(1);
         }
 
         const [owner, repo] = repoStr.split('/');
@@ -287,6 +309,7 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
         maxFiles: config.maxFiles,
         maxDiffSize: config.maxDiffSize,
         intentCheck,
+        onPhase: (phase) => progress.phase(phase),
         diffOptions: {
           workspaceDir,
           staged: opts.staged,
@@ -429,9 +452,9 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
           : result.findings.length > 0;
 
       if (opts.failOnCritical !== false && failCondition) {
-        return 1;
+        return finish(1);
       }
-      return 0;
+      return finish(0);
     } catch (err: unknown) {
       const msg = (err as Error).message || String(err);
       if (msg.includes('not a git repository') || msg.includes('fatal: not a git')) {
@@ -446,7 +469,7 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
       } else {
         console.error(pc.red(`\n✖ Reviba Error: ${msg}`));
       }
-      return 1;
+      return finish(1);
     }
 }
 

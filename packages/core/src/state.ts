@@ -2,6 +2,9 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Finding, DismissedRecord, StateStoreData } from './types.js';
+import { atomicWriteFileSync, withFileLock } from './atomic.js';
+import { logger } from './log.js';
+import { redactSecrets } from './redact.js';
 
 export function computeFindingHash(
   file: string,
@@ -17,10 +20,12 @@ export function computeFindingHash(
 
 export class StateStore {
   private filePath: string;
+  private revibaDir: string;
   private data: StateStoreData;
 
   constructor(workspaceDir: string = process.cwd()) {
     const revibaDir = path.join(workspaceDir, '.reviba');
+    this.revibaDir = revibaDir;
     this.filePath = path.join(revibaDir, 'state.json');
     this.data = this.load();
   }
@@ -29,7 +34,29 @@ export class StateStore {
     try {
       if (fs.existsSync(this.filePath)) {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
-        return JSON.parse(raw);
+        const parsed = JSON.parse(raw) as Partial<StateStoreData> & { version?: unknown };
+        if (parsed && typeof parsed === 'object' && parsed.version !== undefined && parsed.version !== 1) {
+          // Unknown future schema: back the file up rather than crashing or
+          // silently misreading it, then start fresh.
+          try {
+            const backup = `${this.filePath}.bak-${Date.now()}`;
+            fs.copyFileSync(this.filePath, backup);
+            logger.warn(
+              `[Reviba State] Unknown state schema version (${String(parsed.version)}); ` +
+                `backed up to ${backup} and starting fresh.`
+            );
+          } catch {
+            // Backup is best-effort; still start fresh below.
+          }
+          return { version: 1, dismissed: {} };
+        }
+        if (parsed && typeof parsed === 'object') {
+          return {
+            version: 1,
+            dismissed:
+              parsed.dismissed && typeof parsed.dismissed === 'object' ? parsed.dismissed : {},
+          };
+        }
       }
     } catch {
       // Fallback on corrupt file
@@ -41,11 +68,21 @@ export class StateStore {
   }
 
   public save(): void {
-    const dir = path.dirname(this.filePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.writeFileSync(this.filePath, JSON.stringify(this.data, null, 2), 'utf-8');
+    // Atomic write: concurrent readers never see a torn state file.
+    atomicWriteFileSync(this.filePath, JSON.stringify(this.data, null, 2));
+  }
+
+  /**
+   * Mutate state under an exclusive lock, reloading from disk first so
+   * parallel `reviba` processes (watch mode, CI jobs) don't silently drop
+   * each other's dismissals.
+   */
+  private mutateLocked(mutator: (data: StateStoreData) => void): void {
+    withFileLock(this.revibaDir, 'state', () => {
+      this.data = this.load();
+      mutator(this.data);
+      this.save();
+    });
   }
 
   public isDismissed(findingId: string): boolean {
@@ -71,18 +108,21 @@ export class StateStore {
       reason,
       dismissedAt: new Date().toISOString()
     };
-    this.data.dismissed[id] = record;
-    this.save();
+    this.mutateLocked((data) => {
+      data.dismissed[id] = record;
+    });
     return record;
   }
 
   public undismiss(findingId: string): boolean {
-    if (this.data.dismissed[findingId]) {
-      delete this.data.dismissed[findingId];
-      this.save();
-      return true;
-    }
-    return false;
+    let removed = false;
+    this.mutateLocked((data) => {
+      if (data.dismissed[findingId]) {
+        delete data.dismissed[findingId];
+        removed = true;
+      }
+    });
+    return removed;
   }
 
   public listDismissed(): DismissedRecord[] {
@@ -90,8 +130,9 @@ export class StateStore {
   }
 
   public clear(): void {
-    this.data.dismissed = {};
-    this.save();
+    this.mutateLocked((data) => {
+      data.dismissed = {};
+    });
   }
 
   public filterFindings(findings: Finding[]): { active: Finding[]; dismissedCount: number } {

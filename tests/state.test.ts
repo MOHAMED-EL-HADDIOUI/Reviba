@@ -58,4 +58,33 @@ describe('StateStore & Finding Hasher', () => {
     reloaded.undismiss('hash123');
     expect(reloaded.isDismissed('hash123')).toBe(false);
   });
+
+  it('backs up and resets unknown future schema versions', () => {
+    const revibaDir = path.join(tempDir, '.reviba');
+    fs.mkdirSync(revibaDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(revibaDir, 'state.json'),
+      JSON.stringify({ version: 999, dismissed: { x: {} } }),
+      'utf-8'
+    );
+
+    const store = new StateStore(tempDir);
+    expect(store.listDismissed()).toHaveLength(0);
+
+    const backups = fs.readdirSync(revibaDir).filter((f) => f.startsWith('state.json.bak-'));
+    expect(backups).toHaveLength(1);
+    expect(
+      JSON.parse(fs.readFileSync(path.join(revibaDir, backups[0]), 'utf-8')).version
+    ).toBe(999);
+  });
+
+  it('tolerates a schemaless state file', () => {
+    const revibaDir = path.join(tempDir, '.reviba');
+    fs.mkdirSync(revibaDir, { recursive: true });
+    fs.writeFileSync(path.join(revibaDir, 'state.json'), '{}', 'utf-8');
+
+    const store = new StateStore(tempDir);
+    store.dismiss('fresh-id', 'works after empty state');
+    expect(store.isDismissed('fresh-id')).toBe(true);
+  });
 });

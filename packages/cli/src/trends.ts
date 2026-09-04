@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { computeFindingHash, type Category } from '@reviba/core';
+import { computeFindingHash, withFileLock, atomicWriteFileSync, shortRuleId, type Category } from '@reviba/core';
 
 const execFileAsync = promisify(execFile);
 
@@ -61,7 +61,8 @@ export function recordRun(
     const file = path.join(dir, HISTORY_FILE);
     const entry: HistoryRun = { ...run, ts: new Date().toISOString() };
     entry.findings = entry.findings.slice(0, MAX_FINDINGS_PER_RUN);
-    fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, 'utf-8');
+    // Owner-only on creation: fingerprints can echo secret-adjacent metadata.
+    fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, { encoding: 'utf-8', mode: 0o600 });
     pruneHistory(file);
   } catch {
     // History must never break a review.
@@ -69,11 +70,15 @@ export function recordRun(
 }
 
 function pruneHistory(file: string): void {
+  // Locked read-modify-write: parallel reviews must not truncate each
+  // other's runs. Failures stay best-effort — history must never break a run.
   try {
-    const lines = fs.readFileSync(file, 'utf-8').split('\n').filter((l) => l.trim().length > 0);
-    if (lines.length > MAX_RUNS_KEPT) {
-      fs.writeFileSync(file, `${lines.slice(lines.length - MAX_RUNS_KEPT).join('\n')}\n`, 'utf-8');
-    }
+    withFileLock(path.dirname(file), 'history', () => {
+      const lines = fs.readFileSync(file, 'utf-8').split('\n').filter((l) => l.trim().length > 0);
+      if (lines.length > MAX_RUNS_KEPT) {
+        atomicWriteFileSync(file, `${lines.slice(lines.length - MAX_RUNS_KEPT).join('\n')}\n`);
+      }
+    });
   } catch {
     // Best effort.
   }

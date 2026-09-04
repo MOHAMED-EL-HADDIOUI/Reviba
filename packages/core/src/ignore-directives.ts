@@ -1,6 +1,21 @@
 import type { Finding } from './types.js';
 
 /**
+ * Human-friendly rule identifier: semgrep namespaces file-based rules by
+ * config path (e.g. "C.Users.me.Reviba....rules.no-hardcoded-secret"),
+ * which is unreadable in output and machine-specific. Display and
+ * directive-matching use the trailing segment; finding IDs (hashes) keep
+ * the full form for stability — see walkthrough for the migration caveat.
+ */
+export function shortRuleId(ruleId: string | undefined): string {
+  if (!ruleId) {
+    return '';
+  }
+  const segments = ruleId.split('.');
+  return segments[segments.length - 1] || ruleId;
+}
+
+/**
  * Inline suppression directives, eslint-disable style:
  *
  *   // reviba-ignore-next-line [optional-rule-or-category] -- optional reason

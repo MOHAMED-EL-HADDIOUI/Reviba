@@ -1,9 +1,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { validateConfig } from '@reviba/core';
+import { validateConfig, atomicWriteFileSync } from '@reviba/core';
 
 /** Config keys that look like credentials are refused — keys belong in env vars, never in files. */
 const SECRET_KEY_PATTERN = /api[_-]?key|auth[_-]?token|secret|password|private[_-]?key/i;
+
+/** Dot-path segments that would pollute Object.prototype if assigned. */
+const PROTOTYPE_POLLUTION_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export function resolveConfigPath(workspaceDir: string, explicitPath?: string): string {
   return explicitPath
@@ -96,5 +99,7 @@ export function setConfigValue(
 }
 
 export function writeRawConfig(configPath: string, config: Record<string, unknown>): void {
-  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf-8');
+  // Atomic write: a concurrent reader (watch mode, second process) never
+  // sees a half-written config.
+  atomicWriteFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
 }

@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import type { Finding } from './types.js';
 import { redactSecrets } from './redact.js';
+import { atomicWriteFileSync } from './atomic.js';
 
 export interface CacheEntry {
   version: number;
@@ -84,7 +85,9 @@ export class ResponseCache {
       };
 
       const entryPath = path.join(this.cacheDir, `${key}.json`);
-      fs.writeFileSync(entryPath, JSON.stringify(entry, null, 2), 'utf-8');
+      // Atomic write so concurrent readers never parse a torn entry.
+      // Last-writer-wins across processes is acceptable for cache data.
+      atomicWriteFileSync(entryPath, JSON.stringify(entry, null, 2));
     } catch (err) {
       console.warn('Failed to write to Reviba cache:', err);
     }

@@ -13,6 +13,33 @@ import type { AnalyzerPlugin, AnalyzerOptions } from './types.js';
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Collect user-supplied Semgrep rules from `<workspace>/.reviba/rules/`.
+ * Any `*.yml` / `*.yaml` file directly inside that directory is passed to
+ * Semgrep as an additional `--config`. Returns absolute paths, sorted for
+ * deterministic CLI invocations. Missing dir → empty list (no error).
+ */
+export function collectCustomRuleFiles(workspaceDir: string): string[] {
+  const rulesDir = path.join(workspaceDir, '.reviba', 'rules');
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(rulesDir);
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((e) => e.toLowerCase().endsWith('.yml') || e.toLowerCase().endsWith('.yaml'))
+    .map((e) => path.join(rulesDir, e))
+    .filter((p) => {
+      try {
+        return fs.statSync(p).isFile();
+      } catch {
+        return false;
+      }
+    })
+    .sort();
+}
+
 interface SemgrepResult {
   check_id: string;
   path: string;

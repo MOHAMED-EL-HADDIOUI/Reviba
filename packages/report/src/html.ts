@@ -134,6 +134,19 @@ export class HtmlRenderer {
       padding-left: 0.75rem;
     }
     .fix-label { font-size: 0.8rem; color: var(--success); font-weight: 600; text-transform: uppercase; }
+    .code-label { font-size: 0.8rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase; }
+    .diff-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.75rem;
+      margin-top: 0.5rem;
+    }
+    .diff-pane { min-width: 0; }
+    .diff-pane.before pre { border-top: 2px solid var(--critical); }
+    .diff-pane.after pre { border-top: 2px solid var(--success); }
+    @media (max-width: 760px) {
+      .diff-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -222,8 +235,7 @@ export class HtmlRenderer {
           <div class="finding-title">\${escapeHtml(f.title)}</div>
           <div class="file-loc">\${escapeHtml(f.file)}:\${f.line_start}-\${f.line_end}</div>
           <div class="explanation">\${escapeHtml(f.explanation)}</div>
-          \${f.code_snippet ? '<pre><code>' + escapeHtml(f.code_snippet) + '</code></pre>' : ''}
-          \${f.suggested_fix ? '<div class="fix-box"><div class="fix-label">Suggested Fix:</div><pre><code>' + escapeHtml(f.suggested_fix) + '</code></pre></div>' : ''}
+          \${renderCodeComparison(f)}
         \`;
         container.appendChild(card);
       }
@@ -232,6 +244,24 @@ export class HtmlRenderer {
     function escapeHtml(str) {
       if (!str) return '';
       return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function renderCodeComparison(f) {
+      const hasBefore = Boolean(f.code_snippet);
+      const hasAfter = Boolean(f.suggested_fix);
+      if (hasBefore && hasAfter) {
+        return '<div class="diff-grid">' +
+          '<div class="diff-pane before"><div class="code-label">Before</div><pre><code>' + escapeHtml(f.code_snippet) + '</code></pre></div>' +
+          '<div class="diff-pane after"><div class="code-label">After</div><pre><code>' + escapeHtml(f.suggested_fix) + '</code></pre></div>' +
+          '</div>';
+      }
+      if (hasBefore) {
+        return '<div class="code-label">Flagged code</div><pre><code>' + escapeHtml(f.code_snippet) + '</code></pre>';
+      }
+      if (hasAfter) {
+        return '<div class="fix-box"><div class="fix-label">Suggested Fix:</div><pre><code>' + escapeHtml(f.suggested_fix) + '</code></pre></div>';
+      }
+      return '';
     }
 
     filterItems();

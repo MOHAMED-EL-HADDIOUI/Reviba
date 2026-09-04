@@ -76,4 +76,12 @@ describe('Report Renderers', () => {
     expect(output).toContain('Reviba AI Code Review Report');
     expect(output).toContain('SQL Injection in Query Builder');
   });
+
+  it('renders side-by-side before/after diff when snippet and fix exist', () => {
+    const output = new HtmlRenderer().render(mockResult);
+    expect(output).toContain('diff-grid');
+    expect(output).toContain('renderCodeComparison');
+    expect(output).toContain('Before');
+    expect(output).toContain('After');
+  });
 });

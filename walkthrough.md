@@ -425,3 +425,263 @@ finishing — see `git status` file list, no secrets).
 
 ### 5. Docs updated with this output — DONE (validation.md release gates
 above; this walkthrough section).
+
+---
+
+## Audit-fix session (2026-09-04, post-release)
+
+Full multi-disciplinary audit delivered separately. Fixing all findings
+here, severity order. Verdicts use real command output only.
+
+### HIGH-1: hunk cache ignored the resolved model — FIXED- `computeKey()` was fed `config.model || 'claude'`, but the model actually
+  used resolves later (config > REVIBA_MODEL/MODEL env > provider default).
+  Switching models via env served the previous model's cached findings.
+- Fix: canonical `detectProviderName()` / `resolveEffectiveModel()` /
+  `PROVIDER_DEFAULT_MODELS` moved to `core/src/ai-provider.ts`; llm's
+  `detectProvider`/`resolveModel` are thin wrappers (model table
+  single-sourced, no duplication); pipeline cache read+write both key on
+  the resolved model. `ProviderName` is now an alias of `AIProviderName`
+  (identical union, non-breaking).
+- Tests: `tests/provider-model.test.ts` (detection order, precedence),
+  `tests/model-cache.test.ts` (miss → hit → miss-after-MODEL-switch
+  through the real pipeline). Gateway suite still 5/5.
+
+### HIGH-2: concurrent state corruption — FIXED
+- New `core/src/atomic.ts`: `atomicWriteFileSync` (tmp+rename, same dir)
+  and `withFileLock` (exclusive `mkdir`, mtime-based stale expiry,
+  bounded retries, always-released).
+- `StateStore.dismiss/undismiss/clear` now reload-modify-save under lock;
+  `save()`, `ResponseCache.set`, history prune, and `config set` writes are
+  atomic. Cache keeps last-writer-wins (recomputable — documented).
+  Read paths (`isDismissed`, pipeline's per-run fresh store) intentionally
+  lock-free; noted as acceptable.
+- Regression proof: `tests/atomic.test.ts` includes a deterministic
+  two-instance interleave that the old code fails — verified separately
+  that old-style stale-read-write loses one dismissal (`final keys: bbb`)
+  while the new code keeps both. Lock exclusivity/stale-expiry/roundtrip
+  also covered. 11/11 pass with state+cache suites.
+
+### HIGH-3: provider failover — DONE
+- New `llm/src/fallback.ts`: `FallbackReviewClient` tries candidates in
+  order, failing over ONLY on retryable transport/server faults (exported
+  `isRetryableProviderError`: 429/5xx/overloaded/network). Auth errors and
+  exhausted chains fail fast — a bad key is never sprayed across providers.
+  Unavailable (keyless) candidates are skipped; `buildFallbackChain`
+  constructs primary + fallbacks with per-provider env keys/models
+  (primary apiKey/model/baseUrl deliberately NOT inherited).
+- CLI: `REVIBA_FALLBACK_PROVIDERS="openai,google"` (validated by
+  `parseFallbackProviders`, unknown names warned + dropped); run header
+  shows the chain. Dry-run path untouched.
+- `tests/fallback.test.ts` 7/7 with fully-typed doubles (rewrote my first
+  draft that used `as never` shortcuts — same standard as src).
+
+### HIGH-4: eval harness + prompt versioning — DONE (static live, model runs gated)
+- `PROMPT_VERSION` (`llm/prompts.ts`, currently `v1`, bump-on-any-prompt/
+  tool change by documented contract) flows through all three clients'
+  `usage` → pipeline `stats.promptVersion` → history runs (which also now
+  record `provider`/`model`). Additive optional fields only.
+- `tests/eval/eval.test.ts`: labeled expectations for the 4 committed
+  fixtures (8 expected). Measured live: 7/8 fire with built-ins only —
+  the miss (`python-path-traversal-open` on a joined *variable*) is
+  encoded as a documented non-failing `knownGap`, not silently dropped.
+  Plus clean-file 0-FP control (`fixtures/vulnerable-app/clean.ts`,
+  new) and a rule-explosion bound (≤ expected+3).
+- Live model eval (`REVIBA_EVAL_LIVE=1`) implemented with lenient
+  assertions — NOT run here (no funded key; would spend real budget).
+- Perf note: one shared scan per file cut eval time 91s → 44s (semgrep
+  cold starts dominate); eval skips gracefully without semgrep while the
+  older integration test still hard-requires it (pre-existing, kept).
+
+### MEDIUM batch — DONE (supply chain, redaction, cost, progress, logging, vscode, PR, e2e)
+- **Supply chain:** all 5 action refs pinned to SHAs resolved live
+  (checkout@11d5960a, setup-node@49933ea, pnpm v3-branch@a3252b78,
+  codeql-upload@v3→6f5948df), YAML re-validated with js-yaml,
+  `.github/dependabot.yml` added, CI `concurrency` added. `--provenance`
+  deliberately NOT added: it fails without OIDC trusted-publisher setup —
+  documented as the follow-up, not silently half-wired. Detour worth
+  noting: `pnpm/action-setup@v3` resolves via BRANCH not tag (CI was never
+  broken; my first ls-remote query just asked wrong).
+- **Redaction:** +anthropic/openai/nvidia/google/JWT/npm/stripe patterns,
+  wider assignment keywords (`api_token`, `aws_secret_access_key`, …).
+  Fixed my own miscounted fixtures (ghp needs 36+, Google 35) and a real
+  gap (`aws_secret_access_key` never matched). Replaced a pre-existing
+  realistic-looking `ghp_` fixture with an obviously-fake value per the
+  secrets rule. 8/8 redact tests.
+- **Cost guard:** `maxCostUsd` (config+schema+`--max-cost` with fail-fast
+  validation); deep/intent passes skip with notice once reached; triage
+  confirm intentionally exempt (skipping it would report unconfirmed
+  candidates). Tested.
+- **Progress:** `RunReviewOptions.onPhase` (diff/static/context/llm/verify/
+  done, never-throwing) + TTY-gated stderr spinner in CLI (stdout stays
+  pipe-clean); `executeReview` exit points funnel through `finish()` so the
+  spinner always stops. Phase-order + resilience tests.
+- **Logging:** `core/src/log.ts` (debug/info/warn/error/silent,
+  explicit > REVIBA_LOG_LEVEL > warn); converted 8 library call sites;
+  `--verbose`→debug, `--quiet`→error (quiet mode is now truly quiet —
+  behavior change, matches documented promise). Level tests added.
+- **VS Code:** QuickFix dismiss action + hover with fix preview, finding
+  cache, `dismissFinding` command registered. typecheck+build green;
+  NO runtime verification possible headless — stated plainly.
+- **PR markdown:** suggestions collapse in `<details>`; per-finding
+  rendering extracted to `renderFinding()` (no duplication). Snapshot-safe
+  (existing fixtures have no suggestions) + new assertion.
+- **shortRuleId():** display/directive helper for path-namespaced rule IDs;
+  finding hashes untouched (migration risk documented, deferred).
+- **E2E:** `scripts/e2e.mjs` + `pnpm e2e` + CI step (review→dismiss→
+  suppressed in scratch repo, dry-run, no keys). Two debug rounds: file://
+  URL drive-letter bug, and exit-1-BY-DESIGN on critical findings
+  (added `--no-fail-on-critical`). Passes live.
+- Failures logged honestly above; no paper-overs.
+
+### LOW batch — DONE
+- `reviba cache --clear` (unit-covered `ResponseCache.clear` underneath).
+- State migrator: unknown future `version` → timestamped backup + fresh
+  start (plus schemaless `{}` tolerance that also fixes a latent crash).
+- Dev-order + eval/prompt-version contract documented in CONTRIBUTING.
+- Skipped per plan: i18n (English-only acceptable), mobile (N/A except the
+  already-responsive report), Docker/SBOM publishing extras.
+
+---
+
+## Audit-fix session (2026-09-04, same day)
+
+Worked the audit report top to bottom. 53 changed/new paths, all green.
+
+### Fixed: 4 HIGH
+- **Cache/model keying:** canonical `detectProviderName` /
+  `resolveEffectiveModel` moved to core (`ai-provider.ts`); llm wrappers
+  reuse them; pipeline cache read+write key on resolved model.
+  Regression test does miss→hit→miss-across-MODEL-switch. (Also fixed the
+  `DEFAULT_CONFIG` Omit-type gap for the new field while there.)
+- **Concurrency:** `core/src/atomic.ts` (atomic tmp+rename writes,
+  mkdir-exclusive locks with mtime stale-expiry); StateStore
+  reload-modify-save under lock; atomic cache/config/history writes.
+  Proven: old-style interleave loses a dismissal, new keeps both.
+- **Failover:** `FallbackReviewClient` + `REVIBA_FALLBACK_PROVIDERS`;
+  auth errors fail fast, unavailable providers skipped, primary
+  credentials never leak to fallbacks. 7/7 typed tests.
+- **Eval harness:** labeled static eval (7/8 recall + documented known
+  gap + clean control + explosion bound, 91s→44s via shared scan),
+  `PROMPT_VERSION` plumbed usage→stats→history, gated live eval.
+  NOT run live (no funded key) — stated, not faked.
+
+### Fixed: 11 MEDIUM (supply chain, redaction, cost, progress, logging,
+### vscode, PR collapse, short IDs, e2e + the flake hunt below)
+- Actions pinned to SHAs (resolved live), YAML re-validated, Dependabot,
+  CI concurrency. `--provenance` deliberately NOT added (breaks publish
+  without OIDC setup — follow-up, not silent).
+- Redaction +7 patterns; fixed 2 real misses (ghp length, aws compound
+  key); replaced a realistic `ghp_` fixture with an obviously-fake one.
+- `--max-cost` soft cap (deep/intent skip with notice; triage exempt by
+  design). `onPhase` hook + TTY stderr spinner (stdout stays pipe-clean).
+  Levelled logger; `--quiet` now truly quiet (documented behavior fix).
+  VS Code dismiss QuickFix + hover (typecheck/build only — no headless
+  runtime possible here). Suggestions collapse in PR markdown.
+  `shortRuleId()` for display (hashes untouched — migration documented).
+  `scripts/e2e.mjs` + `pnpm e2e` + CI step, passing live.
+- **Flake hunt (honest log):** full suite twice showed eval recall failing
+  (7 missing = semgrep total failure) while isolated runs passed.
+  Reproduced with eval+integration paired. Root cause: semgrep cold
+  starts exceed 60s under parallel load → exec timeout → caught → [].
+  Fix: analyzer timeout 60s→120s, threaded through registry options.
+  Verified: paired combo green + 2 consecutive full greens (35/154).
+- **New discovery logged, NOT fixed (scope call):** `config.timeouts.*`
+  is dead config — schema/defaults/template carry it, nothing reads it.
+  Wiring or removing either breaks compat or adds a third timeout layer;
+  recommend a dedicated follow-up, not a drive-by.
+
+### Fixed: 9 LOW — cache clear cmd, state migrator (+schemaless tolerance
+fixing a latent crash), dev-order + eval contract in CONTRIBUTING,
+README flags/sections, frontend zero-`any` (interface→type alias fix
+for index-signature composition, documented in-code).
+
+### Verification close-out
+- `pnpm test`: 35 files / 154 pass / 2 skipped (gated live eval) — twice
+  consecutively post-fix.
+- `pnpm run build`: all 7 Done. `pnpm typecheck`: all 7 Done.
+- `pnpm audit`: re-verified zero-vuln state untouched (no dep changes
+  this session; lockfile unmodified).
+- Secrets sweep pattern re-applied mentally to every new fixture:
+  repeated-char/FAKE-embedded values only; no key material in tree.
+- Left uncommitted per standing pattern (53 paths) — commit on request.
+
+---
+
+## Security audit + fixes (2026-09-04, same day)
+
+Separate security audit delivered; every finding below was fixed and
+verified in this session (35 files / 158 pass / 2 gated-skipped, all
+builds + typechecks green, secrets sweep clean — hits are FAKE-embedded
+fixtures only).
+
+- **HTML `</script>` breakout (fixed):** `findingsJson` was embedded raw;
+  now `\u003c`-escaped. Unescaped `source`/`rule_id`/`category`
+  interpolations now escaped. Restrictive CSP meta added (verified it
+  still allows the relative logo). Tests assert single-`</script>` output.
+- **Secret persistence (fixed):** cache + dismissal titles now redacted
+  (IDs computed before, so matching is unaffected) — honors the README's
+  no-key-storage guarantee for both files.
+- **Markdown fence-break (fixed):** ``` inside model-generated code
+  becomes ´´´ in markdown renderers only (terminal/HTML untouched).
+- **Prototype pollution (fixed):** `config set` refuses
+  `__proto__`/`constructor`/`prototype` segments. `loadConfig` spread of
+  JSON-parsed configs verified safe by construction.
+- **Diff path escape (fixed + found a crash):** pipeline drops
+  workspace-escaping diff paths with notice. The fix test PROVED the
+  `ignore` matcher itself throws RangeError on `..` paths — previously an
+  unhandled crash on crafted input — so the guard runs before it.
+- **`--github-token` flag (fixed):** stderr warning steering to
+  `GITHUB_TOKEN` env (stderr, so piped reports stay clean).
+- **Plugin loader (documented, no behavior change):** `loadExternalPlugin`
+  is exported but never auto-called — verified by grep. Added an explicit
+  SECURITY CONTRACT (consent gate requirement) instead of touching a
+  working public API.
+- **Checked clean, no fix needed:** no hardcoded secrets (sweeps),
+  no password/session/JWT code at all, single argv-form `fetch` to
+  user-configured endpoints, no secret echo in workflows, least-privilege
+  GITHUB_TOKEN scopes in templates, fork-PR-safe `pull_request` trigger,
+  audit-zero deps + lockfile + Dependabot, atomic writes already in place.
+- **Structural anti-blinding defense (verified, not new):** static
+  findings merge unconditionally — an injected "report nothing" prompt
+  cannot suppress Semgrep/ESLint hits (covered by the quick-depth test).
+  Recorded as the architectural answer to prompt-injection blinding.
+
+---
+
+## Security audit fix session (2026-09-04, same day)
+
+Worked the security audit top to bottom. Final: 36 files / 163 pass /
+2 gated-skipped, all 7 builds + typechecks green, secrets sweep clean
+(hits are FAKE-embedded fixtures only, including removal of one
+realistic-looking `ghp_` fixture).
+
+### Fixed and verified
+- HTML `</script>` breakout + unescaped source/rule_id/category (CSP
+  added, logo loading re-verified after an img-src mistake caught it).
+- Cache + dismissal title redaction (IDs pre-computed, matching safe).
+- Markdown fence-break guard (renderers only, content otherwise intact).
+- `config set` prototype-pollution refusal.
+- Diff path escape filter — which PROVED the `ignore` matcher itself
+  throws RangeError on `..` paths (previously an unhandled crash), so the
+  guard runs before it. Regression test included.
+- `--github-token` stderr warning (no stdout pollution by design).
+- Plugin loader: verified dead (never auto-called) → SECURITY CONTRACT
+  doc instead of behavior change.
+- Suppression visibility: stats line + always-on CLI notice.
+- Directives kill-switch: `directives.enabled: false` config +
+  `--no-directives` flag + `REVIBA_NO_DIRECTIVES=1` env (any-off-wins,
+  needed because repo config is attacker-controlled on forks).
+- 0600 on atomic writes/history appends/telemetry (self-healing on
+  rewrite; Windows advisory-only, harmless).
+- Red-team suite (5 tests): blinded model, fabrication drop, planted
+  directive + both kill-switches. One test bug of mine (directive must
+  sit directly above the finding line) caught by the suite itself.
+-shortRuleId display helper; finding hashes untouched (migration noted).
+
+### Deliberately not changed
+- `config.timeouts.*` dead config (pre-existing discovery): wiring or
+  removing either breaks compat or adds a third layer — needs its own
+  decision, recorded as follow-up.
+- npm trusted publishing/OIDC: requires account-side setup; workflow
+  left working as-is.
+- Findings left uncommitted per standing pattern.

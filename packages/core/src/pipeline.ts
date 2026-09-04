@@ -162,15 +162,38 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
 
   let changedFiles = files
     .map((f) => f.to || f.from)
-    .filter((f): f is string => typeof f === 'string' && !f.startsWith('/dev/null'))
-    .filter((f) => !ig.ignores(f.replace(/\\/g, '/')));
+    .filter((f): f is string => typeof f === 'string' && !f.startsWith('/dev/null'));
+
+  // Guard: diff paths must stay inside the workspace. Real git diffs never
+  // emit absolute paths or `..` escapes, but a crafted diff fed through
+  // --pr/rawDiff must not turn file reads (and their content, which flows
+  // to the LLM) into arbitrary local file reads. This runs BEFORE the
+  // ignore filter because the ignore matcher itself throws on `..` paths.
+  const rootPrefix = path.resolve(workspaceDir) + path.sep;
+  const escaped = changedFiles.filter(
+    (f) => !path.resolve(workspaceDir, f).startsWith(rootPrefix)
+  );
+  if (escaped.length > 0) {
+    const notice =
+      `Skipped ${escaped.length} file(s) escaping the workspace root: ${escaped.join(', ')}.`;
+    truncationNotice = truncationNotice ? `${truncationNotice} ${notice}` : notice;
+    logger.warn(`[Reviba Guard] ${notice}`);
+    const escapedSet = new Set(escaped);
+    changedFiles = changedFiles.filter((f) => !escapedSet.has(f));
+    files = files.filter((f) => {
+      const p = f.to || f.from || '';
+      return !escapedSet.has(p);
+    });
+  }
+
+  changedFiles = changedFiles.filter((f) => !ig.ignores(f.replace(/\\/g, '/')));
 
   // Guard: Max files
   const maxFiles = options.maxFiles ?? config.maxFiles ?? 50;
   if (changedFiles.length > maxFiles) {
     const notice = `Review limited: modified ${changedFiles.length} files, exceeding limit of ${maxFiles}. Only first ${maxFiles} files analyzed.`;
     truncationNotice = truncationNotice ? `${truncationNotice} ${notice}` : notice;
-    console.warn(`[Reviba Guard] ${notice}`);
+    logger.warn(`[Reviba Guard] ${notice}`);
     changedFiles = changedFiles.slice(0, maxFiles);
     files = files.filter((f) => {
       const p = (f.to || f.from || '').replace(/^[ab]\//, '');

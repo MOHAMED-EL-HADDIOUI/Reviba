@@ -154,4 +154,41 @@ index 0000000..c42611a
       expect(f.explanation).not.toContain('hybrid rule');
     }
   });
+
+  it('skips diff paths escaping the workspace root', async () => {
+    fs.writeFileSync(path.join(tempDir, 'ok.py'), 'x = 1\n', 'utf-8');
+    const rawDiff = `diff --git a/ok.py b/ok.py
+new file mode 100644
+index 0000000..c42611a
+--- /dev/null
++++ b/ok.py
+@@ -0,0 +1 @@
++x = 1
+diff --git a/../../evil.txt b/../../evil.txt
+new file mode 100644
+index 0000000..c42611a
+--- /dev/null
++++ b/../../evil.txt
+@@ -0,0 +1 @@
++pwned
+`;
+    const seenFiles: string[][] = [];
+    const result = await runReviewPipeline({
+      workspaceDir: tempDir,
+      config: { ...DEFAULT_CONFIG, cacheEnabled: false },
+      diffOptions: { rawDiff },
+      staticRunner: {
+        run: async (files) => {
+          seenFiles.push(files);
+          return [];
+        },
+      },
+      contextExtractor: { extract: () => [] },
+      llmRunner: { review: async () => ({ findings: [] }) },
+    });
+
+    expect(result.filesReviewed).toEqual(['ok.py']);
+    expect(seenFiles.flat()).not.toContain(expect.stringContaining('..'));
+    expect(result.truncationNotice || '').toContain('escaping the workspace');
+  });
 });

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo/logo.png" alt="Reviba Logo" width="220"/>
+  <img width="220" height="220" alt="logo" src="https://github.com/user-attachments/assets/bff8c0fc-9ed9-4837-b187-3aaff23d4a78" />
 </p>
 
 <h1 align="center">Reviba — AI-Powered Senior Code Review</h1>

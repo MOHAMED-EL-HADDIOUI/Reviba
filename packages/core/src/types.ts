@@ -152,6 +152,15 @@ export interface RevibaConfig {
     eslint?: ESLintAnalyzerConfig;
     treeSitter?: TreeSitterConfig;
   };
+  /**
+   * Inline suppression directives (`reviba-ignore-next-line` / `-file`).
+   * Disable entirely when reviewing untrusted code (e.g. CI on fork PRs),
+   * since directives are author-controlled: a malicious diff can plant them
+   * to hide its own findings. Suppressions are always counted in stats.
+   */
+  directives?: {
+    enabled?: boolean;
+  };
   plugins?: string[];
   ignore?: string[];
 }

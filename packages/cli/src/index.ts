@@ -85,6 +85,7 @@ interface ReviewCmdOptions {
   intentMatch?: boolean;
   triageModel?: string;
   local?: boolean;
+  directives?: boolean;
   watch?: boolean;
 }
 
@@ -111,6 +112,7 @@ program
   .option('--max-diff-size <bytes>', 'Maximum diff size in bytes before truncating')
   .option('--max-cost <usd>', 'Soft spend cap: skip optional extra passes (deep, intent) once reached')
   .option('--no-cache', 'Disable response caching in .reviba/cache/')
+  .option('--no-directives', 'Ignore reviba-ignore directives (for untrusted code, e.g. fork PRs)')
   .option('-q, --quiet', 'Minimal output showing only findings (suppresses banners and stats)')
   .option('-v, --verbose', 'Verbose output with execution breakdown and rule identifiers')
   .option('--preset <preset>', 'Configuration preset: default, cheap (Haiku+fast), thorough (deep analysis)')
@@ -205,6 +207,9 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
       }
       if (opts.triageModel) {
         config.triageModel = opts.triageModel;
+      }
+      if (opts.directives === false) {
+        config.directives = { ...(config.directives || {}), enabled: false };
       }
 
       const analyzerRegistry = new AnalyzerRegistry();
@@ -413,6 +418,14 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
       // Display truncation notice if present
       if (result.truncationNotice && !opts.quiet) {
         console.log(pc.yellow(`⚠ ${result.truncationNotice}\n`));
+      }
+
+      // Suppressions are always visible (never silent): a PR author can
+      // plant directives, so the reviewer must see that findings were held.
+      if ((result.stats?.suppressedByDirectiveCount ?? 0) > 0 && !opts.quiet) {
+        console.log(
+          pc.dim(`  ${result.stats?.suppressedByDirectiveCount} finding(s) suppressed by reviba-ignore directives in code.`)
+        );
       }
 
       // Display stats if requested

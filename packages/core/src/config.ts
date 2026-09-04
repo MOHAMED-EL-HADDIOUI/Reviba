@@ -25,6 +25,9 @@ export const RevibaConfigSchema = z.object({
     llmMs: z.number().int().positive().optional()
   }).optional(),
   severityOverrides: z.record(z.string(), SeveritySchema).optional(),
+  directives: z.object({
+    enabled: z.boolean().optional()
+  }).optional(),
   analyzers: z.object({
     semgrep: z.object({
       enabled: z.boolean().optional(),
@@ -77,7 +80,7 @@ export const DEFAULT_DENY_PATTERNS: string[] = [
   '**/*.keystore'
 ];
 
-export const DEFAULT_CONFIG: Required<Omit<RevibaConfig, 'triageModel' | 'baseUrl' | 'provider' | 'model' | 'maxCostUsd'>> & { triageModel?: string; baseUrl?: string; provider?: RevibaConfig['provider']; model?: string; maxCostUsd?: number } = {
+export const DEFAULT_CONFIG: Required<Omit<RevibaConfig, 'triageModel' | 'baseUrl' | 'provider' | 'model' | 'maxCostUsd' | 'directives'>> & { triageModel?: string; baseUrl?: string; provider?: RevibaConfig['provider']; model?: string; maxCostUsd?: number; directives?: RevibaConfig['directives'] } = {
   preset: 'default',
   // NB: provider AND model stay undefined by default so UniversalReviewClient can
   // auto-detect the provider from env (ANTHROPIC_API_KEY, OPENAI_API_KEY,
@@ -98,6 +101,7 @@ export const DEFAULT_CONFIG: Required<Omit<RevibaConfig, 'triageModel' | 'baseUr
   cacheEnabled: true,
   redactSecrets: false,
   maxCostUsd: undefined,
+  directives: undefined,
   timeouts: {
     semgrepMs: 60000,
     eslintMs: 30000,

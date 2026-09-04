@@ -509,9 +509,17 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
   // Inline suppression directives (reviba-ignore-next-line / -file).
   // Reads only files that actually have findings; failures fall back to
   // keeping everything (fail-closed: never drop findings we can't verify).
+  // Kill-switch: directives are author-controlled, so untrusted reviews
+  // (CI on fork PRs) disable them via config `directives.enabled: false`,
+  // `--no-directives`, or REVIBA_NO_DIRECTIVES=1. Any-off-wins.
   let suppressedByDirectiveCount = 0;
   let directiveFindings = allFindings;
-  if (allFindings.length > 0) {
+  const directivesEnabled =
+    config.directives?.enabled !== false && process.env.REVIBA_NO_DIRECTIVES !== '1';
+  if (!directivesEnabled) {
+    logger.debug('[Reviba Directives] disabled by configuration; skipping suppression pass.');
+  }
+  if (directivesEnabled && allFindings.length > 0) {
     try {
       const contents = new Map<string, string>();
       for (const f of allFindings) {

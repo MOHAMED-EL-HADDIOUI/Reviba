@@ -40,6 +40,14 @@ export interface Reporter {
 
 /**
  * Dynamically loads an external analyzer plugin from an npm package or local file path.
+ *
+ * SECURITY CONTRACT — read before wiring this into any automatic flow:
+ * loading a plugin executes its module top-level code with full process
+ * privileges. NEVER call this on paths from untrusted sources (cloned
+ * `reviba.config.json` files, PR diffs, remote configs) without explicit,
+ * informed user consent (e.g. a dedicated `--allow-plugins` flag plus a
+ * visible warning naming the exact file). The review pipeline deliberately
+ * does NOT auto-load `config.plugins` today for exactly this reason.
  */
 export async function loadExternalPlugin(modulePath: string): Promise<AnalyzerPlugin> {
   try {

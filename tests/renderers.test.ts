@@ -84,4 +84,53 @@ describe('Report Renderers', () => {
     expect(output).toContain('Before');
     expect(output).toContain('After');
   });
+
+  it('collapses suggestion findings into a details block', () => {
+    const suggestion = {
+      ...mockResult.findings[0],
+      id: 'sugg1234567890123',
+      severity: 'suggestion' as const,
+      title: 'Minor style nit',
+    };
+    const output = new MarkdownRenderer().render({ ...mockResult, findings: [suggestion] });
+    expect(output).toContain('<details>');
+    expect(output).toContain('Suggestions (1)');
+    expect(output).toContain('Minor style nit');
+  });
+
+  it('neutralizes fence-breaking sequences in markdown code blocks', () => {
+    const tricky = {
+      ...mockResult.findings[0],
+      id: 'fence123456789012',
+      suggested_fix: 'doX();\n```\n[evil](https://attacker.example/pwn)',
+    };
+    const inline = new MarkdownRenderer().renderInlineComment(tricky);
+    expect(inline).not.toContain('```\n[evil]');
+    expect(inline).toContain('´´´');
+    const full = new MarkdownRenderer().render({ ...mockResult, findings: [tricky] });
+    // Outer suggestion fence intact exactly once (open) + once (close).
+    expect(full.split('```suggestion').length - 1).toBe(1);
+  });
+
+  it('neutralizes script breakout and unescaped fields in HTML output', () => {
+    const evil = {
+      ...mockResult.findings[0],
+      id: 'evil1234567890123',
+      title: 'X</script><script>alert(1)</script>',
+      explanation: 'Y</script><script>alert(2)</script>',
+      rule_id: '"><img src=x onerror=alert(3)>',
+      code_snippet: 'Z</script><script>alert(4)</script>',
+      suggested_fix: 'W</script><script>alert(5)</script>',
+    };
+    const output = new HtmlRenderer().render({ ...mockResult, findings: [evil] });
+    // Exactly one </script>: the template's own closing tag. All payload
+    // copies must be \u003c-escaped in the embedded JSON, and the card
+    // template must route source/rule_id/category through escapeHtml
+    // (cards render client-side from that JSON).
+    expect(output.split('</script').length - 1).toBe(1);
+    expect(output).toContain('\\u003c/script');
+    expect(output).toContain('escapeHtml(f.rule_id)');
+    expect(output).toContain('escapeHtml(f.source)');
+    expect(output).not.toContain('<script>alert(');
+  });
 });

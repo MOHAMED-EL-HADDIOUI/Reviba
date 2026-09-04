@@ -96,7 +96,13 @@ export class StateStore {
     const id = typeof finding === 'string' ? finding : finding.id;
     const file = typeof finding === 'string' ? 'user-dismissed' : finding.file;
     const category = typeof finding === 'string' ? 'maintainability' : finding.category;
-    const title = typeof finding === 'string' ? `Dismissed finding ${id}` : finding.title;
+    // Redact before persisting: LLM-generated titles can echo secrets, and
+    // state.json must never store raw credentials (the id is already
+    // computed, so this cannot break dismissal matching).
+    const title =
+      typeof finding === 'string'
+        ? `Dismissed finding ${id}`
+        : redactSecrets(finding.title).text;
     const rule_id = typeof finding === 'string' ? undefined : finding.rule_id;
 
     const record: DismissedRecord = {

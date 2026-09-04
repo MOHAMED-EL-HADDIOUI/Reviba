@@ -2,13 +2,22 @@ import type { ReviewResult } from '@reviba/core';
 
 export class HtmlRenderer {
   public render(result: ReviewResult): string {
-    const findingsJson = JSON.stringify(result.findings);
+    // SECURITY: findings carry model- and path-controlled strings. The JSON
+    // is embedded inside a <script> block, so a literal "</script>" in any
+    // field would break out and execute. Escaping `<` as \u003c keeps the
+    // JSON identical after parsing while making breakout impossible.
+    const findingsJson = JSON.stringify(result.findings).replace(/</g, '\\u003c');
 
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Defense-in-depth: even if a rendering sink is ever missed, injected
+       markup cannot exfiltrate anywhere (no network, no plugins, no frames).
+       Inline script/style stay allowed because the report needs them; images
+       load from the report's own directory only ('self' covers file:// too). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Reviba AI Code Review Report</title>
   <style>
     :root {
@@ -227,8 +236,8 @@ export class HtmlRenderer {
           <div class="finding-top">
             <div>
               <span class="badge \${f.severity}">\${f.severity}</span>
-              <span class="meta-tag">[\${f.category.toUpperCase()}]</span>
-              <span class="meta-tag">(\${f.source}\${f.rule_id ? ':' + f.rule_id : ''})</span>
+              <span class="meta-tag">[\${escapeHtml(f.category.toUpperCase())}]</span>
+              <span class="meta-tag">(\${escapeHtml(f.source)}\${f.rule_id ? ':' + escapeHtml(f.rule_id) : ''})</span>
             </div>
             <span class="meta-tag">confidence: \${Math.round(f.confidence * 100)}%</span>
           </div>

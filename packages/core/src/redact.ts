@@ -16,6 +16,48 @@ const SECRET_PATTERNS: Array<{ name: string; pattern: RegExp; replacement: strin
     pattern: /\b(AKIA[0-9A-Z]{16})\b/g,
     replacement: '[REDACTED_AWS_KEY]'
   },
+  // Anthropic API key (specific before generic sk- rule below)
+  {
+    name: 'anthropic_key',
+    pattern: /\b(sk-ant-[A-Za-z0-9_-]{20,})\b/g,
+    replacement: '[REDACTED_ANTHROPIC_KEY]'
+  },
+  // OpenAI / generic sk- keys
+  {
+    name: 'openai_key',
+    pattern: /\b(sk-(?:proj|live|svcacct|user)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,})\b/g,
+    replacement: '[REDACTED_OPENAI_KEY]'
+  },
+  // NVIDIA NIM key
+  {
+    name: 'nvidia_key',
+    pattern: /\b(nvapi-[A-Za-z0-9_-]{16,})\b/g,
+    replacement: '[REDACTED_NVIDIA_KEY]'
+  },
+  // Google AI key
+  {
+    name: 'google_key',
+    pattern: /\b(AIza[0-9A-Za-z_-]{35})\b/g,
+    replacement: '[REDACTED_GOOGLE_KEY]'
+  },
+  // JWT (header.payload.signature)
+  {
+    name: 'jwt',
+    pattern: /\b(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g,
+    replacement: '[REDACTED_JWT]'
+  },
+  // npm auth token
+  {
+    name: 'npm_token',
+    pattern: /\b(npm_[A-Za-z0-9_-]{20,})\b/g,
+    replacement: '[REDACTED_NPM_TOKEN]'
+  },
+  // Stripe keys
+  {
+    name: 'stripe_key',
+    pattern: /\b((?:sk|rk|whsec)_(?:live|test)_[A-Za-z0-9]{10,})\b/g,
+    replacement: '[REDACTED_STRIPE_KEY]'
+  },
   // GitHub Personal / OAuth Access Token
   {
     name: 'github_token',
@@ -37,7 +79,7 @@ const SECRET_PATTERNS: Array<{ name: string; pattern: RegExp; replacement: strin
   // Common Secret Variable Assignments (e.g. const apiKey = "abc...";)
   {
     name: 'secret_assignment',
-    pattern: /((?:api_?key|auth_?token|secret_?key|password|client_?secret|admin_?token)\s*[:=]\s*["'])([^"'\r\n]{8,})(["'])/gi,
+    pattern: /((?:api_?key|api_?token|auth_?token|secret_?key|aws_secret_access_key|aws_?secret|access_?token|private_?token|password|client_?secret|admin_?token)\s*[:=]\s*["'])([^"'\r\n]{8,})(["'])/gi,
     replacement: '$1[REDACTED_SECRET]$3'
   }
 ];

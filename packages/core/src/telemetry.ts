@@ -75,7 +75,7 @@ export class TelemetryClient {
       }
 
       const logFile = path.join(revibaDir, 'telemetry.log');
-      fs.appendFileSync(logFile, JSON.stringify(payload) + '\n', 'utf-8');
+      fs.appendFileSync(logFile, JSON.stringify(payload) + '\n', { encoding: 'utf-8', mode: 0o600 });
 
       return payload;
     } catch {

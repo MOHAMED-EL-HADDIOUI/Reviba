@@ -54,4 +54,15 @@ describe('setConfigValue', () => {
     expect(setConfigValue({}, '', 'x').ok).toBe(false);
     expect(setConfigValue({ a: 1 }, 'a.b', 'x').ok).toBe(false);
   });
+
+  it('refuses prototype-pollution paths', () => {
+    const cfg: Record<string, unknown> = {};
+    for (const key of ['__proto__.polluted', 'a.__proto__.b', 'constructor.prototype.x', 'settings.prototype']) {
+      const res = setConfigValue(cfg, key, 'evil');
+      expect(res.ok).toBe(false);
+      expect(res.error).toContain('prototype');
+    }
+    expect(({} as Record<string, unknown>)['polluted' as string]).toBeUndefined();
+    expect(cfg).toEqual({});
+  });
 });

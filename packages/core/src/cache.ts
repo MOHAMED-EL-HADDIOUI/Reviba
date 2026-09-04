@@ -62,14 +62,19 @@ export class ResponseCache {
         fs.mkdirSync(this.cacheDir, { recursive: true });
       }
 
-      // Security check: ensure no raw secret tokens are saved to disk
+      // Security check: ensure no raw secret tokens are saved to disk.
+      // Titles included: LLM-generated titles can echo secrets verbatim
+      // (finding IDs are computed before this point, so redaction here
+      // never breaks dismissal matching).
       const sanitizedFindings: Finding[] = findings.map((f) => {
         const cleanFix = f.suggested_fix ? redactSecrets(f.suggested_fix).text : undefined;
         const cleanSnippet = f.code_snippet ? redactSecrets(f.code_snippet).text : undefined;
         const cleanExplanation = redactSecrets(f.explanation).text;
+        const cleanTitle = redactSecrets(f.title).text;
 
         return {
           ...f,
+          title: cleanTitle,
           explanation: cleanExplanation,
           suggested_fix: cleanFix,
           code_snippet: cleanSnippet

@@ -65,6 +65,12 @@ export function setConfigValue(
   if (segments.length === 0) {
     return { ok: false, error: 'Empty configuration key.' };
   }
+  if (segments.some((s) => PROTOTYPE_POLLUTION_SEGMENTS.has(s))) {
+    return {
+      ok: false,
+      error: `Refusing key "${keyPath}": object prototype paths cannot be set via config.`,
+    };
+  }
   if (SECRET_KEY_PATTERN.test(keyPath)) {
     return {
       ok: false,

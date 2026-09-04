@@ -1,5 +1,16 @@
 import type { ReviewResult, Finding } from '@reviba/core';
 
+/**
+ * Neutralize triple-backtick sequences inside model-generated code blocks.
+ * A ``` inside suggested_fix/code_snippet would terminate the surrounding
+ * fence early, breaking PR comment layout and letting the remainder render
+ * as markdown (link/image injection). Acute accents look near-identical
+ * but can never open or close a fence.
+ */
+function fenceSafe(text: string): string {
+  return text.replace(/```/g, '´´´');
+}
+
 export class MarkdownRenderer {
   public render(result: ReviewResult): string {
     const sections: string[] = [];
@@ -29,31 +40,22 @@ export class MarkdownRenderer {
 
     sections.push('### 📋 Findings\n');
 
-    for (const f of result.findings) {
-      const sevIcon = f.severity === 'critical' ? '🔴' : f.severity === 'warning' ? '🟡' : '🔵';
-      const loc = `\`${f.file}:${f.line_start}${f.line_end !== f.line_start ? `-${f.line_end}` : ''}\``;
+    // Criticals and warnings stay expanded; suggestions collapse into a
+    // <details> block so long PR summaries stay readable.
+    const prominent = result.findings.filter((f) => f.severity !== 'suggestion');
+    const suggestions = result.findings.filter((f) => f.severity === 'suggestion');
 
-      sections.push(`#### ${sevIcon} [${f.severity.toUpperCase()}] ${f.title}`);
-      sections.push(`- **Location**: ${loc}`);
-      sections.push(`- **Category**: \`${f.category}\` | **Confidence**: \`${(f.confidence * 100).toFixed(0)}%\` | **Source**: \`${f.source}\``);
-      sections.push(`- **Finding ID**: \`${f.id}\``);
-      sections.push(`\n${f.explanation}\n`);
+    for (const f of prominent) {
+      sections.push(...this.renderFinding(f));
+    }
 
-      if (f.code_snippet) {
-        sections.push('**Original Code:**');
-        sections.push('```');
-        sections.push(f.code_snippet);
-        sections.push('```\n');
+    if (suggestions.length > 0) {
+      sections.push('<details>');
+      sections.push(`<summary>🔵 <b>Suggestions (${suggestions.length}) — click to expand</b></summary>\n`);
+      for (const f of suggestions) {
+        sections.push(...this.renderFinding(f));
       }
-
-      if (f.suggested_fix) {
-        sections.push('**Suggested Fix:**');
-        sections.push('```suggestion');
-        sections.push(f.suggested_fix);
-        sections.push('```\n');
-      }
-
-      sections.push('---\n');
+      sections.push('</details>\n');
     }
 
     if (result.lowConfidenceFindings && result.lowConfidenceFindings.length > 0) {
@@ -87,7 +89,7 @@ export class MarkdownRenderer {
 
     if (f.suggested_fix) {
       lines.push('```suggestion');
-      lines.push(f.suggested_fix);
+      lines.push(fenceSafe(f.suggested_fix));
       lines.push('```');
     }
 
@@ -102,5 +104,34 @@ export class MarkdownRenderer {
 
   public renderPRSummary(result: ReviewResult): string {
     return `<!-- reviba-pr-summary -->\n${this.render(result)}`;
+  }
+
+  private renderFinding(f: Finding): string[] {
+    const out: string[] = [];
+    const sevIcon = f.severity === 'critical' ? '🔴' : f.severity === 'warning' ? '🟡' : '🔵';
+    const loc = `\`${f.file}:${f.line_start}${f.line_end !== f.line_start ? `-${f.line_end}` : ''}\``;
+
+    out.push(`#### ${sevIcon} [${f.severity.toUpperCase()}] ${f.title}`);
+    out.push(`- **Location**: ${loc}`);
+    out.push(`- **Category**: \`${f.category}\` | **Confidence**: \`${(f.confidence * 100).toFixed(0)}%\` | **Source**: \`${f.source}\``);
+    out.push(`- **Finding ID**: \`${f.id}\``);
+    out.push(`\n${f.explanation}\n`);
+
+      if (f.code_snippet) {
+        out.push('**Original Code:**');
+        out.push('```');
+        out.push(fenceSafe(f.code_snippet));
+        out.push('```\n');
+      }
+
+      if (f.suggested_fix) {
+        out.push('**Suggested Fix:**');
+        out.push('```suggestion');
+        out.push(fenceSafe(f.suggested_fix));
+        out.push('```\n');
+      }
+
+    out.push('---\n');
+    return out;
   }
 }

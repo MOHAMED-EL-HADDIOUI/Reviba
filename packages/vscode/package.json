@@ -2,7 +2,7 @@
   "name": "reviba-vscode",
   "displayName": "Reviba – AI Code Review",
   "description": "AI-powered senior code review with inline diagnostics, squiggles, and Problems panel integration",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "reviba",
   "icon": "../../logo/logo.png",
   "engines": {

@@ -1,6 +1,6 @@
 {
   "name": "@reviba/report",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Multi-format report renderers (Terminal, Markdown, SARIF, HTML) for Reviba",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

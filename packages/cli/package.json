@@ -1,6 +1,6 @@
 {
   "name": "reviba",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reviba: AI-Powered Senior Code Review Assistant",
   "bin": {
     "reviba": "./dist/index.js"

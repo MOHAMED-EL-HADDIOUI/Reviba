@@ -95,6 +95,7 @@ async function runReview(
 
   statusBarItem.text = '$(sync~spin) Reviba reviewing…';
   statusBarItem.show();
+  const reviewStartTime = Date.now();
 
   try {
     const config = buildConfig(workspaceDir);
@@ -122,14 +123,17 @@ async function runReview(
           analyzerRegistry.runAll(files, { workspaceDir: dir, fileLineFilters: filters }, cfg as any)
       },
       contextExtractor: {
-        extract: async (file, lines, dir) => contextExtractor.extract(file, lines, dir)
+        extract: (filePath, dir, ranges) => contextExtractor.extractContext(filePath, dir, ranges)
       },
       llmRunner: {
         review: async (req) => llmRunner.review(req)
       },
       stateStore: new StateStore(workspaceDir),
-      telemetry: new TelemetryClient(workspaceDir)
     });
+
+    // Non-blocking usage telemetry (opt-in, same as CLI)
+    const telemetry = new TelemetryClient(workspaceDir);
+    await telemetry.trackReview(result, Date.now() - reviewStartTime, isDryRun);
 
     // Map findings to VS Code diagnostics
     diagnosticCollection.clear();
@@ -142,17 +146,17 @@ async function runReview(
       const uri = vscode.Uri.file(absPath);
       const key = uri.toString();
 
-      const line = Math.max(0, (finding.line ?? 1) - 1);
-      const endLine = Math.max(line, (finding.endLine ?? finding.line ?? 1) - 1);
+      const line = Math.max(0, (finding.line_start ?? 1) - 1);
+      const endLine = Math.max(line, (finding.line_end ?? finding.line_start ?? 1) - 1);
       const range = new vscode.Range(line, 0, endLine, Number.MAX_SAFE_INTEGER);
 
       const diag = new vscode.Diagnostic(
         range,
-        `[${finding.ruleId}] ${finding.message}`,
+        `[${finding.rule_id ?? finding.category}] ${finding.title}: ${finding.explanation}`,
         findingToSeverity(finding.severity)
       );
       diag.source = DIAGNOSTIC_SOURCE;
-      diag.code = finding.ruleId;
+      diag.code = finding.id;
 
       if (!diagMap.has(key)) diagMap.set(key, []);
       diagMap.get(key)!.push(diag);

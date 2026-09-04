@@ -135,7 +135,8 @@
     }
   },
   "scripts": {
-    "build": "tsup src/extension.ts --format cjs --out-dir dist --external vscode",
+    "build": "tsup src/extension.ts --format cjs --out-dir dist --external vscode && node ../analyzers/scripts/copy-rules.mjs ../vscode/dist/rules",
+    "typecheck": "tsc --noEmit",
     "watch": "tsup src/extension.ts --format cjs --out-dir dist --external vscode --watch",
     "package": "vsce package"
   },

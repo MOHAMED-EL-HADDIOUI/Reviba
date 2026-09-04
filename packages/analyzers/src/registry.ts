@@ -1,4 +1,5 @@
 import type { Finding } from '@reviba/core';
+import { logger } from '@reviba/core';
 import type { AnalyzerPlugin, AnalyzerOptions } from './types.js';
 import { SemgrepAnalyzer } from './semgrep.js';
 import { ESLintAnalyzer } from './eslint.js';
@@ -70,7 +71,7 @@ export class AnalyzerRegistry {
       // 1. Circuit Breaker Availability Check
       const available = await plugin.isAvailable();
       if (!available) {
-        console.warn(
+        logger.warn(
           `[Reviba Circuit Breaker] Analyzer "${name}" is not installed or available on this system. Skipping gracefully.`
         );
         return [];
@@ -89,7 +90,7 @@ export class AnalyzerRegistry {
 
       return await Promise.race([analyzePromise, timeoutPromise]);
     } catch (err) {
-      console.warn(
+      logger.warn(
         `[Reviba Circuit Breaker] Analyzer "${name}" encountered an error or timed out: ${(err as Error).message || err}. Skipping to preserve pipeline.`
       );
       return [];

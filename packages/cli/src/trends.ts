@@ -22,6 +22,10 @@ export interface HistoryRun {
   mode: 'live' | 'dry-run';
   filesReviewed: number;
   findings: HistoryFinding[];
+  /** Provider/model/prompt that produced the run (present when known). */
+  provider?: string;
+  model?: string;
+  promptVersion?: string;
 }
 
 export interface DismissalRecord {
@@ -306,7 +310,7 @@ export function aggregateTrends(
   const recurringRules: RuleRecurrence[] = [...ruleStats.entries()]
     .sort((a, b) => b[1].findings - a[1].findings)
     .slice(0, limit)
-    .map(([rule, stats]) => ({ rule, findings: stats.findings, files: stats.files.size }));
+    .map(([rule, stats]) => ({ rule: shortRuleId(rule) || rule, findings: stats.findings, files: stats.files.size }));
 
   const byCategory = [...catCounts.entries()]
     .sort((a, b) => b[1] - a[1])

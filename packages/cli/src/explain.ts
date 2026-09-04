@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import pc from 'picocolors';
+import { shortRuleId } from '@reviba/core';
 import {
   findAllHistoryMatches,
   readDismissals,
@@ -142,7 +143,7 @@ export function renderExplanation(exp: FindingExplanation): string {
     meta.push(exp.severity);
   }
   if (exp.rule) {
-    meta.push(`rule: ${exp.rule}`);
+    meta.push(`rule: ${shortRuleId(exp.rule)}`);
   }
   if (meta.length > 0) {
     lines.push(pc.dim(`  ${meta.join('  ')}`));

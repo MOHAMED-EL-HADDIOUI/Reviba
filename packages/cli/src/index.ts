@@ -9,6 +9,7 @@ import {
   runReviewPipeline,
   StateStore,
   TelemetryClient,
+  ResponseCache,
   setLogLevel,
   type ReviewResult,
   type Severity,
@@ -369,6 +370,9 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
       recordRun(workspaceDir, {
         mode: isDryRun ? 'dry-run' : 'live',
         filesReviewed: result.filesReviewed.length,
+        provider: universalClient.provider,
+        model: universalClient.describe().model,
+        promptVersion: result.stats?.promptVersion,
         findings: result.findings.map((f) => ({
           file: f.file,
           line: f.line_start,
@@ -732,6 +736,20 @@ program
       console.log(pc.dim(`    Reason: ${d.reason} (${new Date(d.dismissedAt).toLocaleDateString()})`));
     }
     console.log('');
+  });
+
+program
+  .command('cache')
+  .description('Inspect or clear the local hunk response cache (.reviba/cache/)')
+  .option('--clear', 'Delete all cached responses')
+  .action((opts: { clear?: boolean }) => {
+    const cache = new ResponseCache(process.cwd());
+    if (opts.clear) {
+      const removed = cache.clear();
+      console.log(pc.green(`✔ Cleared ${removed} cached response(s).`));
+      return;
+    }
+    console.log(pc.dim('Response cache lives in .reviba/cache/. Use `reviba cache --clear` to empty it.'));
   });
 
 program

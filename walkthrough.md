@@ -370,3 +370,58 @@ finishing — see `git status` file list, no secrets).
    explain/watch/config/rules/directives/diff-view/rust), (2) the two
    bugfixes (rules shipping, merge dedup) + vscode fixes, (3) walkthrough +
    docs. The changesets file covers the release notes either way.
+
+---
+
+## Release session v0.2.0 (2026-09-04, key rotated by user beforehand)
+
+### 1. `pnpm audit` — REAL RUN, RESOLVED
+- First two attempts (previous session): `ERR_SOCKET_TIMEOUT` against the
+  audit endpoint — network issue, reported as blocked at the time.
+- This session the endpoint responded. Real output:
+  `1 vulnerabilities found / Severity: 1 low` → esbuild <0.28.1
+  (GHSA-g7r4-m6w7-qqqr, dev-server file read on Windows) via tsup.
+- Not exploitable here (build-only usage, never served, never shipped),
+  but resolved anyway: `pnpm.overrides.esbuild ^0.28.2` in root
+  package.json (tsup 8.5.1's `^0.27.0` range could never self-heal).
+- After: `pnpm audit` → `No known vulnerabilities found`; full build +
+  120 tests re-verified green. Committed as `f5e3ed7`, pushed.
+
+### 2. Clean-checkout verification — REAL RUN, FOUND A BUG
+- Fresh `--depth 1` clone to TEMP + `pnpm install --frozen-lockfile`:
+  real result was **7 failed suites / 94 passed** — tests importing
+  `@reviba/*` by package name fail pre-build (no `dist/`).
+  Root cause, not a flake: dirty-tree `dist/` had been masking it
+  (CI builds first, same mask).
+- Fix: root `vitest.config.ts` aliases workspace packages to `src`
+  (bundles/typecheck still use compiled output). Committed as `b0e72d5`.
+- Re-verified from the clean tree (real output):
+  `Test Files 28 passed (28)` / `Tests 120 passed (120)`;
+  `pnpm run build`: all 7 Done; `pnpm typecheck`: all 7 Done;
+  `pnpm audit`: zero vulnerabilities; `reviba doctor`: all pass.
+- Note: `typecheck` still requires `dist/` (tsc limitation, standard
+  practice, CI already builds first) — only the test step is now
+  build-independent.
+
+### 3. Changelog + tag — DONE
+- `pnpm dlx @changesets/cli version`: all 7 packages 0.1.0 → 0.2.0,
+  7 CHANGELOG.md files generated. `pnpm install --frozen-lockfile`
+  after bump: no lockfile drift. Committed as `ee6b5c9`.
+- `git tag -a v0.2.0`, pushed branch + tag (`b0e72d5..ee6b5c9 main -> main`,
+  `* [new tag] v0.2.0 -> v0.2.0`).
+
+### 4. GitHub release + npm publish — BLOCKED (credentials)
+- `gh` is not installed, no `~/.config/gh/hosts.yml`, and no
+  `GITHUB_TOKEN`/`GH_TOKEN` in env: no way to call the releases API.
+  (Not digging in OS credential stores for tokens — out of bounds.)
+- `npm whoami` → ENEEDAUTH, no `~/.npmrc`: no way to publish.
+- Verified read-only and non-blocking: `reviba` name is FREE on npm
+  (`npm view reviba` → 404), so no rename needed.
+- To finish (user, ~3 commands):
+  `gh release create v0.2.0 --generate-notes` (or web UI),
+  then with npm login: `pnpm -r publish --access public --no-git-checks`
+  (same as release.yml), then verify
+  `npx reviba@latest --help` from a clean dir.
+
+### 5. Docs updated with this output — DONE (validation.md release gates
+above; this walkthrough section).

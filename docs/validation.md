@@ -118,3 +118,19 @@ Fix: post-build `scripts/copy-rules.mjs` ships rules into every `dist/`
 rules file resolves instead of degrading silently. Re-verified through the
 rebuilt bundle: the same scratch repo now reports the CRITICAL secret
 finding. Lesson recorded: validate the shipped artifact, not just `src`.
+
+---
+
+## ✅ Release Gates (v0.2.0, 2026-09-04)
+
+Before tagging, the release passed these gates from a **fresh clone**
+(no `dist/`, frozen lockfile) — full output in `walkthrough.md`:
+
+- `pnpm test`: 28 files / 120 tests pass (this run caught and fixed a real
+  bug: suites importing `@reviba/*` by package name failed pre-build;
+  fixed with `vitest.config.ts` source aliases)
+- `pnpm run build`: all 7 packages Done (incl. rules post-build copy)
+- `pnpm typecheck`: all 7 packages Done
+- `pnpm audit`: zero known vulnerabilities (one low esbuild advisory
+  resolved via override, builds/tests re-verified green)
+- `reviba doctor` on the clean build: all diagnostics pass

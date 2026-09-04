@@ -49,6 +49,10 @@ inputs:
     description: 'Fail CI job if critical findings are detected'
     required: false
     default: 'true'
+  upload-sarif:
+    description: 'Upload results to GitHub code scanning (requires format: sarif and security-events: write permission)'
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
@@ -63,6 +67,19 @@ runs:
       run: |
         python -m pip install --upgrade pip
         pip install semgrep
+
+    - name: Install Reviba
+      shell: bash
+      run: |
+        if ! npx --yes reviba@latest --version >/dev/null 2>&1; then
+          # Not on npm yet — install from source (replace with your fork if needed)
+          corepack enable
+          git clone --depth 1 https://github.com/reviba/reviba.git /tmp/reviba
+          cd /tmp/reviba
+          pnpm install --frozen-lockfile=false
+          pnpm run build
+          npm link ./packages/cli
+        fi
 
     - name: Run Reviba Review
       shell: bash
@@ -93,9 +110,17 @@ runs:
           PROVIDER_ARG="--provider ${{ inputs.provider }}"
         fi
 
-        npx reviba review \
+        reviba review \
           $PR_ARG \
           $PROVIDER_ARG \
           --format ${{ inputs.format }} \
           --min-severity ${{ inputs.min-severity }} \
-          $FAIL_FLAG
+          $FAIL_FLAG \
+          ${{ inputs.format == 'sarif' && '--output reviba.sarif' || '' }}
+
+    - name: Upload SARIF to code scanning
+      if: ${{ inputs.upload-sarif == 'true' && inputs.format == 'sarif' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: reviba.sarif
+        category: reviba

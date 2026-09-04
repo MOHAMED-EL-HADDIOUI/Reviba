@@ -34,6 +34,20 @@ describe('runInit', () => {
     expect(config.redactSecrets).toBe(true);
   });
 
+  it('generated workflow installs reviba and uploads SARIF', () => {
+    runInit({ yes: true }, tempDir);
+
+    const workflowPath = path.join(tempDir, '.github', 'workflows', 'reviba.yml');
+    const workflow = fs.readFileSync(workflowPath, 'utf-8');
+
+    expect(workflow).toContain('Install Reviba');
+    expect(workflow).toContain('--format sarif --output reviba.sarif');
+    expect(workflow).toContain('upload-sarif');
+    expect(workflow).toContain('security-events: write');
+    expect(workflow).toContain('OPENAI_API_KEY');
+    expect(workflow).toContain('NVIDIA_API_KEY');
+  });
+
   it('skips workflow file when workflow: false is specified', () => {
     runInit({ yes: true, workflow: false }, tempDir);
 

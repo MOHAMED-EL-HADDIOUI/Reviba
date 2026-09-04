@@ -76,6 +76,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  security-events: write
 
 jobs:
   review:
@@ -97,6 +98,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install semgrep
 
+      - name: Install Reviba
+        run: |
+          if ! npx --yes reviba@latest --version >/dev/null 2>&1; then
+            # Not on npm yet — install from source (replace with your fork if needed)
+            corepack enable
+            git clone --depth 1 https://github.com/reviba/reviba.git /tmp/reviba
+            cd /tmp/reviba
+            pnpm install --frozen-lockfile=false
+            pnpm run build
+            npm link ./packages/cli
+          fi
+
       - name: Run Reviba Review
         env:
           # Pick ONE provider key: Anthropic Claude, OpenAI GPT, NVIDIA NIM,
@@ -108,10 +121,17 @@ jobs:
           GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
-          npx reviba review \\
+          reviba review \\
             --pr \${{ github.event.pull_request.number }} \\
+            --format sarif --output reviba.sarif \\
             --redact \\
             --stats
+
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: reviba.sarif
+          category: reviba
 `;
 
 export function runInit(options: InitOptions = {}, workspaceDir: string = process.cwd()): void {

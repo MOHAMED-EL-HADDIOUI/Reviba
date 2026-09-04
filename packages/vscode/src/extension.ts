@@ -17,6 +17,70 @@ const DIAGNOSTIC_SOURCE = 'Reviba';
 let diagnosticCollection: vscode.DiagnosticCollection;
 let statusBarItem: vscode.StatusBarItem;
 
+/** Live findings by document, powering hovers and quick-fix dismissals. */
+const findingCache = new Map<string, Finding>();
+
+function findingKey(uri: vscode.Uri, findingId: string): string {
+  return `${uri.toString()}#${findingId}`;
+}
+
+class RevibaCodeActionProvider implements vscode.CodeActionProvider {
+  public provideCodeActions(
+    _document: vscode.TextDocument,
+    _range: vscode.Range,
+    context: vscode.CodeActionContext
+  ): vscode.CodeAction[] {
+    const actions: vscode.CodeAction[] = [];
+    for (const diag of context.diagnostics) {
+      if (diag.source !== DIAGNOSTIC_SOURCE || typeof diag.code !== 'string') {
+        continue;
+      }
+      const action = new vscode.CodeAction(
+        `Reviba: dismiss finding ${diag.code}`,
+        vscode.CodeActionKind.QuickFix
+      );
+      action.command = {
+        command: 'reviba.dismissFinding',
+        title: 'Dismiss Reviba finding',
+        arguments: [diag.code],
+      };
+      action.diagnostics = [diag];
+      actions.push(action);
+    }
+    return actions;
+  }
+}
+
+class RevibaHoverProvider implements vscode.HoverProvider {
+  public provideHover(
+    document: vscode.TextDocument,
+    position: vscode.Position
+  ): vscode.Hover | undefined {
+    const prefix = `${document.uri.toString()}#`;
+    for (const [key, finding] of findingCache) {
+      if (!key.startsWith(prefix)) {
+        continue;
+      }
+      const startLine = Math.max(0, (finding.line_start ?? 1) - 1);
+      const endLine = Math.max(startLine, (finding.line_end ?? finding.line_start ?? 1) - 1);
+      if (position.line < startLine || position.line > endLine) {
+        continue;
+      }
+      const md = new vscode.MarkdownString();
+      md.appendMarkdown(`**[${finding.rule_id ?? finding.category}] ${finding.title}**\n\n`);
+      md.appendMarkdown(`${finding.explanation}\n\n`);
+      if (finding.suggested_fix) {
+        md.appendCodeblock(finding.suggested_fix, 'suggestion');
+      }
+      md.appendMarkdown(`\n*Finding ID: \`${finding.id}\` — dismiss via Quick Fix.*`);
+      md.isTrusted = false;
+      const range = new vscode.Range(startLine, 0, endLine, Number.MAX_SAFE_INTEGER);
+      return new vscode.Hover(md, range);
+    }
+    return undefined;
+  }
+}
+
 function findingToSeverity(severity: string): vscode.DiagnosticSeverity {
   switch (severity) {
     case 'critical':
@@ -120,7 +184,7 @@ async function runReview(
       diffOptions: { workspaceDir, rawDiff },
       staticRunner: {
         run: async (files, dir, filters, cfg) =>
-          analyzerRegistry.runAll(files, { workspaceDir: dir, fileLineFilters: filters }, cfg as any)
+          analyzerRegistry.runAll(files, { workspaceDir: dir, fileLineFilters: filters }, cfg)
       },
       contextExtractor: {
         extract: (filePath, dir, ranges) => contextExtractor.extractContext(filePath, dir, ranges)
@@ -137,6 +201,7 @@ async function runReview(
 
     // Map findings to VS Code diagnostics
     diagnosticCollection.clear();
+    findingCache.clear();
     const diagMap = new Map<string, vscode.Diagnostic[]>();
 
     for (const finding of result.findings) {
@@ -157,6 +222,7 @@ async function runReview(
       );
       diag.source = DIAGNOSTIC_SOURCE;
       diag.code = finding.id;
+      findingCache.set(findingKey(uri, finding.id), finding);
 
       if (!diagMap.has(key)) diagMap.set(key, []);
       diagMap.get(key)!.push(diag);
@@ -192,6 +258,14 @@ async function runReview(
 export function activate(context: vscode.ExtensionContext): void {
   diagnosticCollection = vscode.languages.createDiagnosticCollection(DIAGNOSTIC_SOURCE);
   context.subscriptions.push(diagnosticCollection);
+  context.subscriptions.push(
+    vscode.languages.registerCodeActionsProvider(
+      { scheme: 'file' },
+      new RevibaCodeActionProvider(),
+      { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }
+    ),
+    vscode.languages.registerHoverProvider({ scheme: 'file' }, new RevibaHoverProvider())
+  );
 
   statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   statusBarItem.command = 'reviba.reviewCurrentFile';
@@ -238,8 +312,36 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('reviba.clearDiagnostics', () => {
       diagnosticCollection.clear();
+      findingCache.clear();
       statusBarItem.text = '$(search) Reviba';
       vscode.window.showInformationMessage('Reviba: Diagnostics cleared.');
+    })
+  );
+
+  // Dismiss a single finding from a Quick Fix code action
+  context.subscriptions.push(
+    vscode.commands.registerCommand('reviba.dismissFinding', async (findingId: string) => {
+      if (typeof findingId !== 'string' || findingId.length === 0) {
+        vscode.window.showWarningMessage('Reviba: No finding ID to dismiss.');
+        return;
+      }
+      const folders = vscode.workspace.workspaceFolders;
+      const workspaceDir = folders?.[0]?.uri.fsPath ?? os.tmpdir();
+      new StateStore(workspaceDir).dismiss(findingId, 'Dismissed from VS Code quick fix');
+
+      // Drop the dismissed markers without clearing unrelated diagnostics.
+      diagnosticCollection.forEach((uri, diags) => {
+        const kept = diags.filter((d) => d.code !== findingId);
+        if (kept.length !== diags.length) {
+          diagnosticCollection.set(uri, kept);
+        }
+      });
+      for (const key of [...findingCache.keys()]) {
+        if (key.endsWith(`#${findingId}`)) {
+          findingCache.delete(key);
+        }
+      }
+      vscode.window.showInformationMessage(`Reviba: finding ${findingId} dismissed.`);
     })
   );
 }

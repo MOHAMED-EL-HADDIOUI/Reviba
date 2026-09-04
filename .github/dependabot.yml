@@ -1,0 +1,17 @@
+# Keep pinned GitHub Actions SHAs (and npm deps) fresh via weekly PRs.
+# Review the SHA diff before merging — a changed action hash must match
+# the vendor's published release.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore"

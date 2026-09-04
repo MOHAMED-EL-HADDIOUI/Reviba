@@ -42,6 +42,12 @@ pnpm run build
 pnpm test
 ```
 
+> Command order matters: `typecheck` resolves workspace packages via their
+> compiled `dist/` output, so always `pnpm run build` before
+> `pnpm typecheck`. `pnpm test` works without a build (vitest aliases
+> `@reviba/*` to source), and `pnpm e2e` needs a build (it drives the
+> bundled CLI).
+
 ## 🔌 Plugin & Extensibility System
 
 Reviba exports a public, stable plugin API from `@reviba/core` (`packages/core/src/plugin-api.ts`). Third parties can implement external static analyzers or custom report formatters without forking the repository.
@@ -140,3 +146,14 @@ Add a test case in `tests/ast-context.test.ts` asserting function/struct boundar
 1. **Unit Tests**: Keep unit tests fast and deterministic in `tests/`. Mock network and LLM calls via `MockReviewClient`.
 2. **Snapshot Tests**: Report formatting is validated in `tests/snapshots.test.ts`. If you intentionally change markdown/SARIF/HTML output, update snapshots with `pnpm vitest run -u`.
 3. **Integration Tests**: `tests/integration.test.ts` executes the full pipeline against physical fixtures in `fixtures/vulnerable-app/`.
+4. **Eval Harness** (`tests/eval/eval.test.ts`): labeled static precision/recall
+   expectations for the fixtures (recall per rule, clean-file control,
+   rule-count bound) run on every suite. Live model eval is gated behind
+   `REVIBA_EVAL_LIVE=1` and spends real budget — keep its assertions loose
+   (model variance) and its diffs tiny.
+5. **E2E Smoke** (`pnpm e2e`, CI runs it post-build): drives the bundled CLI
+   in a scratch repo (review → dismiss → suppressed), `--dry-run` only.
+6. **Prompt changes**: bump `PROMPT_VERSION` in `packages/llm/src/prompts.ts`
+   on ANY system-prompt or tool-schema change, then run the eval file and
+   paste before/after recall in your PR. The version flows into
+   `--stats`, history runs, and trends attribution automatically.

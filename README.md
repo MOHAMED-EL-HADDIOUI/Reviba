@@ -72,6 +72,40 @@ from `--stats`. Expect meaningful savings when the cheap model is an order
 of magnitude cheaper per token; the confirm pass re-reads the diff, so
 savings shrink on tiny diffs where the fixed prompt overhead dominates.
 
+```bash
+reviba review --max-cost 0.50 --stats    # skip optional extra passes once $0.50 is reached
+```
+
+### Reliability
+
+```bash
+REVIBA_FALLBACK_PROVIDERS="openai,google" reviba review   # fail over on transport/5xx/429 (never on auth errors)
+REVIBA_LOG_LEVEL=debug reviba review --dry-run            # debug | info | warn | error | silent (default warn)
+```
+
+---
+
+## 🗂️ Local Files & Suppression
+
+Reviba keeps everything under `.reviba/` (gitignored): `cache/` (hunk
+responses), `history.jsonl` (per-run finding metadata for `trends` —
+disable with `REVIBA_NO_HISTORY=1`), `state.json` (dismissals),
+`telemetry.log` (only with `REVIBA_TELEMETRY=1`), and `rules/` (your own
+Semgrep `*.yml`/`*.yaml` rules, auto-loaded).
+
+```bash
+// reviba-ignore-next-line [rule-or-category] -- reason for security findings
+// reviba-ignore-file
+reviba cache --clear
+```
+
+`security`-category findings are only suppressed with an explicit
+`-- reason`; without one they survive and Reviba warns. Whole-file
+ignores always apply. Suppressions are always counted and printed, never
+silent — but directives are author-controlled, so when reviewing
+untrusted code (CI on fork PRs) disable them: `reviba review
+--no-directives`, `directives.enabled: false`, or `REVIBA_NO_DIRECTIVES=1`.
+
 ---
 
 ## 🌟 Key Capabilities
@@ -169,6 +203,7 @@ Commands:
 | `--max-files <n>` | Truncate review if PR changes exceed this limit | `50` |
 | `--max-diff-size <b>`| Truncate diff if byte size exceeds limit | `512000` (500KB) |
 | `--no-cache` | Disable response caching | `false` |
+| `--no-directives` | Ignore reviba-ignore directives (untrusted code) | `false` |
 | `--no-fail-on-critical` | Return exit code 0 even if critical findings exist | `false` |
 | `--dry-run` | Run static analysis and mock LLM reasoning offline | `false` |
 | `--provider <name>` | AI provider: `anthropic`, `openai`, `nvidia`, `google`, `custom` | auto-detect from env |
@@ -179,6 +214,7 @@ Commands:
 | `--depth <tier>` | `quick` (static only, free), `standard`, `deep` (extra cross-file LLM pass) | `standard` |
 | `--local` | Local-only free tier: static analysis, no LLM calls (same as `--depth quick`) | `false` |
 | `--triage-model <model>` | Triage-then-confirm: cheap model proposes, main model confirms | unset (single pass) |
+| `--max-cost <usd>` | Soft spend cap: skip optional extra passes (deep, intent) once reached | unset (uncapped) |
 | `--intent-match` | Check diff against commit message / PR description (experimental) | `false` |
 
 ---
@@ -251,12 +287,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
 
@@ -293,7 +329,7 @@ jobs:
             --stats
 
       - name: Upload SARIF to code scanning
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@6f5948dfacef28e207b48d0905cf90c03365536d # v3
         with:
           sarif_file: reviba.sarif
           category: reviba

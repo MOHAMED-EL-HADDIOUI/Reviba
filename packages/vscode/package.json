@@ -41,6 +41,11 @@
       {
         "command": "reviba.clearDiagnostics",
         "title": "Reviba: Clear All Diagnostics"
+      },
+      {
+        "command": "reviba.dismissFinding",
+        "title": "Reviba: Dismiss Finding",
+        "icon": "$(close)"
       }
     ],
     "menus": {

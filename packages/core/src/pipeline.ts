@@ -17,6 +17,9 @@ import { filterGroundedFindings } from './verifier.js';
 import { applyIgnoreDirectives } from './ignore-directives.js';
 import { ResponseCache } from './cache.js';
 import { redactSecrets } from './redact.js';
+import { DEEP_CROSS_FILE_BRIEF, TRIAGE_CONFIRM_BRIEF, buildIntentMatchBrief } from './review-briefs.js';
+import { logger } from './log.js';
+import { resolveEffectiveModel } from './ai-provider.js';
 
 export interface StaticAnalyzerRunner {
   run(
@@ -82,6 +85,7 @@ interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
   estimatedCostUsd: number;
+  promptVersion?: string;
 }
 
 /** Sum token usage across sequential LLM passes (skips passes without usage). */
@@ -89,7 +93,7 @@ function sumUsage(
   base: TokenUsage,
   ...passes: Array<TokenUsage | undefined>
 ): TokenUsage {
-  const out = { ...base };
+  const out: TokenUsage = { ...base };
   for (const usage of passes) {
     if (!usage) {
       continue;
@@ -98,11 +102,12 @@ function sumUsage(
     out.outputTokens += usage.outputTokens;
     out.estimatedCostUsd =
       Math.round((out.estimatedCostUsd + usage.estimatedCostUsd) * 10000) / 10000;
+    if (out.promptVersion === undefined && usage.promptVersion !== undefined) {
+      out.promptVersion = usage.promptVersion;
+    }
   }
   return out;
 }
-
-import { DEEP_CROSS_FILE_BRIEF, TRIAGE_CONFIRM_BRIEF, buildIntentMatchBrief } from './review-briefs.js';
 
 export async function runReviewPipeline(options: RunReviewOptions): Promise<ReviewResult> {
   const startTime = Date.now();
@@ -243,7 +248,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
 
   // 5. Response Caching & LLM Reasoning Layer
   let rawFindings: Finding[] = [];
-  let llmUsage = { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
+  let llmUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
   const cachedFindingsByFile = new Map<string, Finding[]>();
   const uncachedFiles: FileDiff[] = [];
 
@@ -261,7 +266,11 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
       }
 
       const hunkText = f.hunks.map((h) => h.lines.join('\n')).join('\n');
-      const cacheKey = cache.computeKey(filePath, fileContent, hunkText, config.model || 'claude');
+      // Cache on the RESOLVED model (config > REVIBA_MODEL/MODEL env >
+      // provider default), never the raw config value: otherwise switching
+      // models via env serves the previous model's cached findings.
+      const cacheModel = resolveEffectiveModel({ provider: config.provider, model: config.model });
+      const cacheKey = cache.computeKey(filePath, fileContent, hunkText, cacheModel);
       const cached = cache.get(cacheKey);
 
       if (cached) {
@@ -398,7 +407,11 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
         }
       }
       const hunkText = f.hunks.map((h) => h.lines.join('\n')).join('\n');
-      const cacheKey = cache.computeKey(filePath, fileContent, hunkText, config.model || 'claude');
+      // Cache on the RESOLVED model (config > REVIBA_MODEL/MODEL env >
+      // provider default), never the raw config value: otherwise switching
+      // models via env serves the previous model's cached findings.
+      const cacheModel = resolveEffectiveModel({ provider: config.provider, model: config.model });
+      const cacheKey = cache.computeKey(filePath, fileContent, hunkText, cacheModel);
       const fileFindings = verifiedLLMFindings.filter(
         (vf) => vf.file.replace(/\\/g, '/') === filePath
       );
@@ -565,6 +578,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     cacheMisses,
     redactedSecretsCount,
     suppressedByDirectiveCount,
+    promptVersion: llmUsage.promptVersion,
     executionTimeMs
   };
 

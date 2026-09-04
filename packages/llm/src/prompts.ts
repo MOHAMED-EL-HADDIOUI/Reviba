@@ -1,5 +1,13 @@
 import type { ReviewPromptInput } from './types.js';
 
+/**
+ * Version of the system prompt + review tool schema. Bump on ANY change to
+ * SYSTEM_PROMPT, REVIEW_TOOL_DEFINITION, or the OpenAI-compat tool — it is
+ * recorded in usage/stats/history so eval runs and trends can attribute
+ * quality shifts to prompt changes.
+ */
+export const PROMPT_VERSION = 'v1';
+
 export const SYSTEM_PROMPT = `You are Reviba, an AI-powered code review assistant built to review code with the rigor, precision, and pragmatism of a Senior Staff Engineer.
 
 Your mission:

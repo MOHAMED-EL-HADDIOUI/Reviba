@@ -32,13 +32,21 @@
 import { withRetry } from "./resilience.js";
 import type { ReviewPromptInput, LLMClientConfig, RawLLMFinding, LLMReviewResponse } from "./types.js";
 import type { LLMReviewResult } from "./client.js";
-import { buildReviewUserPrompt, SYSTEM_PROMPT } from "./prompts.js";
+import { buildReviewUserPrompt, SYSTEM_PROMPT, PROMPT_VERSION } from "./prompts.js";
 import { computeFindingHash } from "@reviba/core";
 import type { FileDiff, Finding } from "@reviba/core";
+// Canonical provider/model resolution lives in core so the pipeline cache
+// keys on the exact model the clients use. Reused here, not duplicated.
+import {
+  detectProviderName,
+  resolveEffectiveModel,
+  PROVIDER_DEFAULT_MODELS,
+  type AIProviderName,
+} from "@reviba/core";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type ProviderName = "anthropic" | "openai" | "nvidia" | "google" | "custom";
+export type ProviderName = AIProviderName;
 
 export interface ProviderConfig extends LLMClientConfig {
   provider?: ProviderName;
@@ -47,26 +55,28 @@ export interface ProviderConfig extends LLMClientConfig {
 }
 
 // ─── Provider metadata ────────────────────────────────────────────────────────
+// Model defaults are canonical in core (PROVIDER_DEFAULT_MODELS); only
+// transport base URLs live here.
 
 const PROVIDER_DEFAULTS: Record<ProviderName, { model: string; baseUrl: string }> = {
   anthropic: {
-    model:   "claude-3-7-sonnet-20250219",
+    model:   PROVIDER_DEFAULT_MODELS.anthropic,
     baseUrl: "https://api.anthropic.com/v1",         // unused (native SDK handles this)
   },
   openai: {
-    model:   "gpt-4o",
+    model:   PROVIDER_DEFAULT_MODELS.openai,
     baseUrl: "https://api.openai.com/v1",
   },
   nvidia: {
-    model:   "meta/llama-3.1-70b-instruct",
+    model:   PROVIDER_DEFAULT_MODELS.nvidia,
     baseUrl: "https://integrate.api.nvidia.com/v1",
   },
   google: {
-    model:   "gemini-2.0-flash",
+    model:   PROVIDER_DEFAULT_MODELS.google,
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
   },
   custom: {
-    model:   "gpt-4o",
+    model:   PROVIDER_DEFAULT_MODELS.custom,
     baseUrl: "http://localhost:11434/v1",            // Ollama-style default
   },
 };
@@ -102,16 +112,12 @@ function estimateCost(model: string, inTok: number, outTok: number): number {
 }
 
 // ─── Provider / key resolution ────────────────────────────────────────────────
+// Provider detection and model resolution are canonical in core
+// (detectProviderName / resolveEffectiveModel) — thin wrappers here preserve
+// the local names used throughout this module.
 
 function detectProvider(explicit?: ProviderName): ProviderName {
-  if (process.env.REVIBA_PROVIDER) return process.env.REVIBA_PROVIDER as ProviderName;
-  if (explicit) return explicit;
-  if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) return "anthropic";
-  if (process.env.NVIDIA_API_KEY)    return "nvidia";
-  if (process.env.GOOGLE_API_KEY)    return "google";
-  if (process.env.OPENAI_API_KEY)    return "openai";
-  if (process.env.REVIBA_API_KEY)    return "custom";
-  return "anthropic";
+  return detectProviderName(explicit);
 }
 
 function resolveApiKey(provider: ProviderName, explicit?: string): string {
@@ -136,10 +142,7 @@ function resolveBaseUrl(provider: ProviderName, explicit?: string): string {
 }
 
 function resolveModel(provider: ProviderName, explicit?: string): string {
-  return explicit
-    ?? process.env.REVIBA_MODEL
-    ?? process.env.MODEL
-    ?? PROVIDER_DEFAULTS[provider].model;
+  return resolveEffectiveModel({ provider, model: explicit });
 }
 
 // ─── OpenAI-compatible tool schema ────────────────────────────────────────────
@@ -355,6 +358,7 @@ export class UniversalReviewClient {
         inputTokens:      inTokens,
         outputTokens:     outTokens,
         estimatedCostUsd: estimateCost(model, inTokens, outTokens),
+        promptVersion:    PROMPT_VERSION,
       },
     };
   }

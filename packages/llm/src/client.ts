@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { computeFindingHash, type Finding, type FileDiff } from '@reviba/core';
 import { REVIEW_TOOL_DEFINITION, REVIEW_TOOL_NAME } from './schema.js';
-import { SYSTEM_PROMPT, buildReviewUserPrompt } from './prompts.js';
+import { SYSTEM_PROMPT, PROMPT_VERSION, buildReviewUserPrompt } from './prompts.js';
 import type { ReviewPromptInput, LLMReviewResponse, LLMClientConfig, RawLLMFinding } from './types.js';
 import { withRetry } from './resilience.js';
 
@@ -12,6 +12,7 @@ export interface LLMReviewResult {
     inputTokens: number;
     outputTokens: number;
     estimatedCostUsd: number;
+    promptVersion?: string;
   };
 }
 
@@ -162,7 +163,8 @@ export class ClaudeReviewClient {
       usage: {
         inputTokens: totalInputTokens,
         outputTokens: totalOutputTokens,
-        estimatedCostUsd
+        estimatedCostUsd,
+        promptVersion: PROMPT_VERSION
       }
     };
   }
@@ -241,7 +243,8 @@ export class MockReviewClient {
       usage: {
         inputTokens: 420,
         outputTokens: 110,
-        estimatedCostUsd: 0.0029
+        estimatedCostUsd: 0.0029,
+        promptVersion: PROMPT_VERSION
       }
     };
   }

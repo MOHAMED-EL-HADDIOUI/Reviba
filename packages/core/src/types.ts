@@ -78,6 +78,7 @@ export interface ReviewStats {
   redactedSecretsCount: number;
   executionTimeMs: number;
   suppressedByDirectiveCount?: number;
+  promptVersion?: string;
 }
 
 export interface ReviewResult {

@@ -2,6 +2,7 @@ export * from './types.js';
 export * from './diff.js';
 export * from './state.js';
 export * from './config.js';
+export * from './ai-provider.js';
 export * from './atomic.js';
 export * from './log.js';
 export * from './review-briefs.js';

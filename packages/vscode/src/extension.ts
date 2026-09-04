@@ -182,9 +182,10 @@ async function runReview(
         }
       });
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     statusBarItem.text = '$(error) Reviba: Error';
-    vscode.window.showErrorMessage(`Reviba error: ${err?.message ?? String(err)}`);
+    const message = err instanceof Error ? err.message : String(err);
+    vscode.window.showErrorMessage(`Reviba error: ${message}`);
   }
 }
 

@@ -277,7 +277,7 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
         },
         staticRunner: {
           run: async (files, dir, filters, cfg) => {
-            return analyzerRegistry.runAll(files, { workspaceDir: dir, fileLineFilters: filters }, cfg as any);
+            return analyzerRegistry.runAll(files, { workspaceDir: dir, fileLineFilters: filters }, cfg);
           }
         },
         contextExtractor: {

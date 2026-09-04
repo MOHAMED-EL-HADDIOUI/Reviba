@@ -28,7 +28,9 @@ export class AnalyzerRegistry {
   public async runAll(
     files: string[],
     options: AnalyzerOptions,
-    enabledAnalyzers?: Record<string, AnalyzerRunConfig>
+    // Values are optional-aware so RevibaConfig['analyzers'] (all-optional
+    // sub-configs) is directly assignable without casts.
+    enabledAnalyzers?: Record<string, AnalyzerRunConfig | undefined>
   ): Promise<Finding[]> {
     const promises: Promise<Finding[]>[] = [];
 

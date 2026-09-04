@@ -100,22 +100,26 @@ export interface ReviewResult {
   };
 }
 
-export interface SemgrepAnalyzerConfig {
+// NOTE: these are `type` aliases (not interfaces) on purpose — object-type
+// aliases carry implicit index signatures, so RevibaConfig['analyzers']
+// stays assignable to the registry's Record<string, ...> parameter without
+// casts. Do not convert back to interfaces.
+export type SemgrepAnalyzerConfig = {
   enabled?: boolean;
   config?: string[];
   timeoutMs?: number;
-}
+};
 
-export interface ESLintAnalyzerConfig {
+export type ESLintAnalyzerConfig = {
   enabled?: boolean;
   configPath?: string;
   timeoutMs?: number;
-}
+};
 
-export interface TreeSitterConfig {
+export type TreeSitterConfig = {
   enabled?: boolean;
   maxContextLines?: number;
-}
+};
 
 export interface RevibaTimeouts {
   semgrepMs?: number;

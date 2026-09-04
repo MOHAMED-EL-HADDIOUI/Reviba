@@ -142,10 +142,14 @@ export class SemgrepAnalyzer implements AnalyzerPlugin {
     args.push(...applicableFiles);
 
     try {
+      // Generous default: semgrep cold starts (engine init, rule parsing)
+      // can exceed a minute on loaded machines; a false negative from a
+      // tripped timeout is worse than a slow success. Configurable per run.
+      const timeout = options.timeoutMs ?? 120000;
       const { stdout } = await execFileAsync('semgrep', args, {
         cwd: options.workspaceDir,
         maxBuffer: 20 * 1024 * 1024,
-        timeout: 60000
+        timeout
       });
 
       const parsed: SemgrepOutput = JSON.parse(stdout);

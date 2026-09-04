@@ -39,9 +39,9 @@ export class AnalyzerRegistry {
         continue;
       }
 
-      const timeoutMs = enabledAnalyzers?.[name]?.timeoutMs ?? (name === 'semgrep' ? 60000 : 30000);
+      const timeoutMs = enabledAnalyzers?.[name]?.timeoutMs ?? (name === 'semgrep' ? 120000 : 30000);
 
-      promises.push(this.runWithResilience(plugin, files, options, timeoutMs));
+      promises.push(this.runWithResilience(plugin, files, { ...options, timeoutMs }, timeoutMs));
     }
 
     const results = await Promise.all(promises);

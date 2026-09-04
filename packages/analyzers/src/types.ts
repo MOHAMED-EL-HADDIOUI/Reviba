@@ -4,6 +4,8 @@ export interface AnalyzerOptions {
   workspaceDir: string;
   config?: Record<string, unknown>;
   fileLineFilters?: Map<string, Array<{ start: number; end: number }>>;
+  /** Hard timeout for this analyzer invocation (registry sets it). */
+  timeoutMs?: number;
 }
 
 export interface AnalyzerPlugin {

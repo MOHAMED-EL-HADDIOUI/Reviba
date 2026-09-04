@@ -14,7 +14,7 @@ import {
   type RevibaConfig
 } from '@reviba/core';
 import { AnalyzerRegistry, ASTContextExtractor } from '@reviba/analyzers';
-import { ClaudeReviewClient, MockReviewClient, UniversalReviewClient } from '@reviba/llm';
+import { ClaudeReviewClient, MockReviewClient, UniversalReviewClient, FallbackReviewClient, buildFallbackChain, parseFallbackProviders } from '@reviba/llm';
 import {
   TerminalRenderer,
   MarkdownRenderer,
@@ -235,15 +235,35 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
         batchTokenLimit: config.batchTokenLimit,
       });
 
+      // Opt-in failover chain: comma-separated provider names that take over
+      // on retryable transport/server errors (never on auth errors).
+      const fallbackNames = parseFallbackProviders(process.env.REVIBA_FALLBACK_PROVIDERS);
+      const reviewClient = !isDryRun && fallbackNames.length > 0
+        ? buildFallbackChain(
+            {
+              provider: config.provider as any,
+              model: config.model,
+              baseUrl: config.baseUrl,
+              batchTokenLimit: config.batchTokenLimit,
+            },
+            fallbackNames
+          )
+        : universalClient;
+
       if (!opts.quiet && !isDryRun) {
         const providerLabel = universalClient.provider.toUpperCase();
         const resolvedModel = universalClient.describe().model;
-        console.log(pc.dim(`Running Reviba review pipeline via ${providerLabel} (${resolvedModel})...`));
+        const fallbackSuffix =
+          reviewClient instanceof FallbackReviewClient &&
+          reviewClient.availableProviders.length > 1
+            ? ` → fallback: ${reviewClient.availableProviders.slice(1).join(', ').toUpperCase()}`
+            : '';
+        console.log(pc.dim(`Running Reviba review pipeline via ${providerLabel} (${resolvedModel})${fallbackSuffix}...`));
       } else if (!opts.quiet) {
         console.log(pc.dim('Running Reviba review pipeline (static analysis only)...'));
       }
 
-      const llmRunner = isDryRun ? new MockReviewClient() : universalClient;
+      const llmRunner = isDryRun ? new MockReviewClient() : reviewClient;
 
       // Opt-in intent-match: resolve the stated intent (commit message / PR
       // description). Skipped silently when unresolvable; dry runs skip the

@@ -1,3 +1,5 @@
+import { logger } from '@reviba/core';
+
 export interface RetryOptions {
   maxRetries?: number;
   baseDelayMs?: number;
@@ -39,13 +41,22 @@ export async function withRetry<T>(
         delay = Math.min(maxDelayMs, delay + jitter);
       }
 
-      console.warn(
-        `[Reviba Resilience] Request failed with retryable error (attempt ${attempt}/${maxRetries}). Retrying in ${Math.round(delay)}ms...`
+      logger.warn(
+        `[Resilience] Request failed with retryable error (attempt ${attempt}/${maxRetries}). Retrying in ${Math.round(delay)}ms...`
       );
-
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
+}
+
+/**
+ * Whether an LLM call failure is worth retrying or failing over to another
+ * provider: transport errors, rate limits, and 5xx/overloaded statuses.
+ * Auth errors (401/403), bad requests (400), and unknown shapes fail fast —
+ * retrying them (or spraying the same bad key at backup endpoints) is wrong.
+ */
+export function isRetryableProviderError(err: unknown): boolean {
+  return checkIfRetryable(err);
 }
 
 function checkIfRetryable(err: unknown): boolean {

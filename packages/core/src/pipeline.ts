@@ -304,6 +304,24 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
 
   // If there are uncached files and an LLM runner is configured, run LLM.
   // Depth "quick" skips the LLM entirely: static findings only, zero tokens.
+  // Soft spend cap: optional extra passes (deep, intent) are skipped once
+  // accumulated spend reaches maxCostUsd, degrading gracefully to the
+  // standard result instead of failing. The main pass always runs.
+  const appendPipelineNotice = (note: string): void => {
+    truncationNotice = truncationNotice ? `${truncationNotice} ${note}` : note;
+  };
+  const overCostCap = (pass: string): boolean => {
+    if (config.maxCostUsd === undefined) {
+      return false;
+    }
+    if (llmUsage.estimatedCostUsd < config.maxCostUsd) {
+      return false;
+    }
+    appendPipelineNotice(
+      `Skipping ${pass} pass: estimated cost $${llmUsage.estimatedCostUsd.toFixed(4)} reached --max-cost $${config.maxCostUsd}.`
+    );
+    return true;
+  };
   if (options.llmRunner && uncachedFiles.length > 0 && config.depth !== 'quick') {
     emitPhase(options, 'llm');
     const uncachedPaths = uncachedFiles
@@ -360,7 +378,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
 
     // Depth "deep": second LLM pass over the same diff, reasoning only about
     // cross-file blast radius. Skipped for dry runs (the mock cannot do it).
-    if (config.depth === 'deep' && !options.dryRun) {
+    if (config.depth === 'deep' && !options.dryRun && !overCostCap('deep')) {
       const deepResult = await options.llmRunner.review({
         diffText,
         files: uncachedFiles,
@@ -378,7 +396,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     // Opt-in intent-match pass: does the diff contradict its own stated
     // intent (commit message / PR description)? Skipped for dry runs.
     // Findings use rule_id "intent-match" so callers can detect the verdict.
-    if (options.intentCheck && !options.dryRun) {
+    if (options.intentCheck && !options.dryRun && !overCostCap('intent-match')) {
       const intentResult = await options.llmRunner.review({
         diffText,
         files: uncachedFiles,

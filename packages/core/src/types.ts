@@ -143,6 +143,8 @@ export interface RevibaConfig {
   batchTokenLimit?: number;
   cacheEnabled?: boolean;
   redactSecrets?: boolean;
+  /** Soft spend cap in USD: optional extra passes (deep, intent) are skipped once reached. */
+  maxCostUsd?: number;
   timeouts?: RevibaTimeouts;
   severityOverrides?: Record<string, Severity>;
   analyzers?: {

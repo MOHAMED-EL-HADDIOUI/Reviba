@@ -131,4 +131,22 @@ describe('Review depth tiers', () => {
     expect(review).toHaveBeenCalledTimes(1);
     expect(result.truncationNotice || '').toContain('Deep review needs a live LLM');
   });
+
+  it('--max-cost skips the deep pass once spend reaches the cap', async () => {
+    const review = vi.fn(async () => ({
+      findings: [llmFinding('std-1', 'Standard finding')],
+      usage: { inputTokens: 1000, outputTokens: 500, estimatedCostUsd: 0.05 },
+    }));
+    const result = await runReviewPipeline({
+      ...baseOptions(review),
+      config: { ...DEFAULT_CONFIG, cacheEnabled: false, depth: 'deep', maxCostUsd: 0.01 },
+    } as any);
+
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(result.truncationNotice || '').toContain('Skipping deep pass');
+    // Static finding survives merged under the LLM finding's id (merge
+    // behavior: same location/category collapse into one hybrid entry).
+    expect(result.findings.map((f) => f.id)).toEqual(['std-1']);
+    expect(result.findings[0].source).toBe('hybrid');
+  });
 });

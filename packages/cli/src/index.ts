@@ -73,6 +73,7 @@ interface ReviewCmdOptions {
   redact?: boolean;
   maxFiles?: string;
   maxDiffSize?: string;
+  maxCost?: string;
   cache?: boolean;
   quiet?: boolean;
   verbose?: boolean;
@@ -108,6 +109,7 @@ program
   .option('--redact', 'Mask secret tokens, private keys, and API credentials before sending to LLM')
   .option('--max-files <number>', 'Maximum number of files to analyze before truncating review')
   .option('--max-diff-size <bytes>', 'Maximum diff size in bytes before truncating')
+  .option('--max-cost <usd>', 'Soft spend cap: skip optional extra passes (deep, intent) once reached')
   .option('--no-cache', 'Disable response caching in .reviba/cache/')
   .option('-q, --quiet', 'Minimal output showing only findings (suppresses banners and stats)')
   .option('-v, --verbose', 'Verbose output with execution breakdown and rule identifiers')
@@ -174,6 +176,14 @@ async function executeReview(opts: ReviewCmdOptions): Promise<number> {
       }
       if (opts.maxDiffSize) {
         config.maxDiffSize = parseInt(opts.maxDiffSize, 10);
+      }
+      if (opts.maxCost !== undefined) {
+        const cap = parseFloat(opts.maxCost);
+        if (!Number.isFinite(cap) || cap <= 0) {
+          console.error(pc.red(`Error: Invalid --max-cost "${opts.maxCost}". Provide a positive USD amount.`));
+          return finish(1);
+        }
+        config.maxCostUsd = cap;
       }
       if (opts.provider) {
         config.provider = opts.provider;

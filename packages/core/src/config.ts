@@ -16,6 +16,7 @@ export const RevibaConfigSchema = z.object({
   maxFiles: z.number().int().positive().optional(),
   maxDiffSize: z.number().int().positive().optional(),
   batchTokenLimit: z.number().int().positive().optional(),
+  maxCostUsd: z.number().positive().optional(),
   cacheEnabled: z.boolean().optional(),
   redactSecrets: z.boolean().optional(),
   timeouts: z.object({
@@ -76,7 +77,7 @@ export const DEFAULT_DENY_PATTERNS: string[] = [
   '**/*.keystore'
 ];
 
-export const DEFAULT_CONFIG: Required<Omit<RevibaConfig, 'triageModel' | 'baseUrl' | 'provider' | 'model'>> & { triageModel?: string; baseUrl?: string; provider?: RevibaConfig['provider']; model?: string } = {
+export const DEFAULT_CONFIG: Required<Omit<RevibaConfig, 'triageModel' | 'baseUrl' | 'provider' | 'model' | 'maxCostUsd'>> & { triageModel?: string; baseUrl?: string; provider?: RevibaConfig['provider']; model?: string; maxCostUsd?: number } = {
   preset: 'default',
   // NB: provider AND model stay undefined by default so UniversalReviewClient can
   // auto-detect the provider from env (ANTHROPIC_API_KEY, OPENAI_API_KEY,
@@ -96,6 +97,7 @@ export const DEFAULT_CONFIG: Required<Omit<RevibaConfig, 'triageModel' | 'baseUr
   batchTokenLimit: 15000,
   cacheEnabled: true,
   redactSecrets: false,
+  maxCostUsd: undefined,
   timeouts: {
     semgrepMs: 60000,
     eslintMs: 30000,

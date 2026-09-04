@@ -56,7 +56,21 @@ export MODEL="z-ai/glm-5.3-free"
 reviba review --stats
 ```
 
-Model resolution order (all providers): `reviba.config.json` `model` > `REVIBA_MODEL` > `MODEL` > preset-implied default (`--preset`) > provider default. Provider selection: `--provider` / `--base-url` flags > `REVIBA_PROVIDER` > config file > first matching API key in env.
+Model resolution order (all providers): `--model` flag > `reviba.config.json` `model` > `REVIBA_MODEL` > `MODEL` > preset-implied default (`--preset`) > provider default. Provider selection: `--provider` / `--base-url` flags > `REVIBA_PROVIDER` > config file > first matching API key in env.
+
+### Controlling cost
+
+```bash
+reviba review --local --stats          # free tier: static analysis only, $0.00
+reviba review --depth quick --stats    # same as --local
+reviba review --triage-model gpt-4o-mini --stats   # cheap triage + main-model confirm
+```
+
+To measure triage savings on your own diffs, run the same review with and
+without `--triage-model` and compare the `Tokens` / `Estimated cost` lines
+from `--stats`. Expect meaningful savings when the cheap model is an order
+of magnitude cheaper per token; the confirm pass re-reads the diff, so
+savings shrink on tiny diffs where the fixed prompt overhead dominates.
 
 ---
 
@@ -65,11 +79,13 @@ Model resolution order (all providers): `reviba.config.json` `model` > `REVIBA_M
 - **Multi-Provider AI**: Anthropic Claude, OpenAI, NVIDIA NIM, Google Gemini — or any OpenAI-compatible endpoint. Zero code change needed.
 - **Hybrid Ground-Truth Pipeline**: Combines Semgrep + ESLint static analysis and AST context extraction with LLM reasoning to eliminate hallucinations.
 - **Anti-Hallucination Grounding Engine**: Discards findings citing non-existent lines or fabricated files by cross-verifying against disk and diff hunk ranges.
-- **Multi-Language Support**: Python, TypeScript/JavaScript, Go, Java — with built-in security rules.
+- **Multi-Language Support**: Python, TypeScript/JavaScript, Go, Java, Rust — with built-in security rules (Semgrep) and AST context extraction.
 - **Response Hunk Caching**: `.reviba/cache/` avoids re-sending unchanged hunks on repeat runs.
 - **Resilience**: Exponential backoff + circuit breaker on 429s and transient errors.
 - **Security-First**: Deny-list blocks secrets/keys from leaving the machine; `--redact` masks tokens before LLM calls.
 - **Preset System**: `--preset cheap` (fast + low-cost), `--preset thorough` (deep analysis), `--preset default`.
+- **Depth Tiers**: `--depth quick` (static only, free), `standard`, `deep` (extra cross-file LLM pass). `--local` is the free static-only tier.
+- **Triage-Then-Confirm**: `--triage-model <cheap>` runs candidates on a cheap model and confirms on your main model to cut cost.
 - **Live GitHub PR Bot**: Deduplicated inline PR comments that update existing threads.
 - **Multi-Format Reports**: Terminal (ANSI), Markdown, SARIF v2.1.0, interactive HTML.
 - **VS Code Extension**: Inline squiggles + Problems panel via `reviba-vscode` (alpha).
@@ -78,27 +94,37 @@ Model resolution order (all providers): `reviba.config.json` `model` > `REVIBA_M
 
 ## 🚀 Quick Start
 
-### 1. Run without installing (`npx`)
+> **Note:** `reviba` is not on the npm registry yet, so `npx reviba` will 404.
+> Until the first tagged release, install from source once (global link):
+> ```bash
+> git clone https://github.com/reviba/reviba.git && cd reviba
+> pnpm install && pnpm run build
+> npm link ./packages/cli   # exposes the `reviba` command everywhere
+> ```
+> Afterwards `reviba …` works in any repository. (Requires Node.js ≥ 20,
+> git, and `pip install semgrep` for static analysis.)
+
+### 1. Run a review
 ```bash
 # Anthropic Claude (default)
 export ANTHROPIC_API_KEY="sk-ant-..."
-npx reviba review
+reviba review
 
 # OpenAI GPT-4o
 export OPENAI_API_KEY="sk-..."
-npx reviba review --provider openai
+reviba review --provider openai
 
 # NVIDIA NIM (free tier available)
 export NVIDIA_API_KEY="nvapi-..."
-npx reviba review --provider nvidia
+reviba review --provider nvidia
 
 # No API key — static analysis only
-npx reviba review --dry-run
+reviba review --dry-run
 ```
 
 ### 2. Initialize your repository
 ```bash
-npx reviba init
+reviba init
 ```
 Generates:
 - `reviba.config.json`: project config (provider, model, thresholds, analyzers)
@@ -118,6 +144,11 @@ Commands:
   dismiss [options] <findingId>  Dismiss a finding so Reviba suppresses it in future runs
   undismiss <findingId>          Restore a previously dismissed finding
   state [options]                List or manage dismissed findings
+  trends [options]               Report recurring issue patterns from local history
+  explain <findingId>            Show origin, sightings, dismissal, and current code for a finding
+  config [set|get|validate]      Manage reviba.config.json values by dot-path
+  doctor                         Diagnose the local environment
+  feedback                       Open a pre-filled issue template
 ```
 
 ### `reviba review` Flags
@@ -140,6 +171,15 @@ Commands:
 | `--no-cache` | Disable response caching | `false` |
 | `--no-fail-on-critical` | Return exit code 0 even if critical findings exist | `false` |
 | `--dry-run` | Run static analysis and mock LLM reasoning offline | `false` |
+| `--provider <name>` | AI provider: `anthropic`, `openai`, `nvidia`, `google`, `custom` | auto-detect from env |
+| `--base-url <url>` | Custom API base URL for OpenAI-compatible / self-hosted providers | provider default |
+| `--model <model>` | Model override (beats config file and `REVIBA_MODEL`/`MODEL` env) | provider default |
+| `--preset <name>` | Config preset: `default`, `cheap`, `thorough` | `default` |
+| `--watch` | Re-run review on file save (exit with Ctrl+C) | `false` |
+| `--depth <tier>` | `quick` (static only, free), `standard`, `deep` (extra cross-file LLM pass) | `standard` |
+| `--local` | Local-only free tier: static analysis, no LLM calls (same as `--depth quick`) | `false` |
+| `--triage-model <model>` | Triage-then-confirm: cheap model proposes, main model confirms | unset (single pass) |
+| `--intent-match` | Check diff against commit message / PR description (experimental) | `false` |
 
 ---
 
@@ -190,7 +230,8 @@ Commands:
 
 ## 🤖 GitHub Actions Workflow
 
-Add `.github/workflows/reviba.yml` to your repository:
+Add `.github/workflows/reviba.yml` to your repository (or run `reviba init`
+to generate it, including SARIF upload to code scanning):
 
 ```yaml
 name: Reviba Code Review
@@ -202,6 +243,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  security-events: write
 
 jobs:
   review:
@@ -223,6 +265,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install semgrep
 
+      - name: Install Reviba
+        run: |
+          if ! npx --yes reviba@latest --version >/dev/null 2>&1; then
+            corepack enable
+            git clone --depth 1 https://github.com/reviba/reviba.git /tmp/reviba
+            cd /tmp/reviba
+            pnpm install --frozen-lockfile=false
+            pnpm run build
+            npm link ./packages/cli
+          fi
+
       - name: Run Reviba Review
         env:
           # Pick ONE provider key: Anthropic, OpenAI, NVIDIA NIM, Google AI,
@@ -233,10 +286,17 @@ jobs:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npx reviba review \
+          reviba review \
             --pr ${{ github.event.pull_request.number }} \
+            --format sarif --output reviba.sarif \
             --redact \
             --stats
+
+      - name: Upload SARIF to code scanning
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: reviba.sarif
+          category: reviba
 ```
 
 ---

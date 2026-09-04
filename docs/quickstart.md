@@ -12,6 +12,7 @@ This guide is 100% copy-pasteable and assumes zero prior setup. In under 5 minut
 
 - **Node.js**: >= 20.0.0 (`node -v`)
 - **Git**: (`git --version`)
+- **Reviba CLI**: linked from source (`git clone https://github.com/reviba/reviba.git && cd reviba && pnpm install && pnpm run build && npm link ./packages/cli`) — until the first npm release
 - *(Optional)* One AI provider key for live LLM reasoning. Set **one** of:
   | Provider | Env var | Example |
   |----------|-----------|---------|
@@ -37,7 +38,7 @@ mkdir my-app && cd my-app
 git init -b main
 
 # Initialize Reviba configuration (.reviba/ignore, reviba.config.json, CI workflow)
-npx reviba init
+reviba init
 ```
 
 ---
@@ -69,7 +70,7 @@ export async function processUsers(users: string[]): Promise<void> {
 Run Reviba against your unstaged git changes:
 
 ```bash
-npx reviba review --stats
+reviba review --stats
 ```
 
 ### What happens:
@@ -87,13 +88,13 @@ If a finding is an accepted risk or expected for your test suite, dismiss it:
 
 ```bash
 # Dismiss finding by its unique ID (printed in the review output)
-npx reviba dismiss <finding-id> --reason "Accepted risk: used only in local testing"
+reviba dismiss <finding-id> --reason "Accepted risk: used only in local testing"
 
 # Verify dismissal state
-npx reviba state
+reviba state
 ```
 
-Run `npx reviba review` again. Notice that the dismissed finding is suppressed, and your review comes back clean!
+Run `reviba review` again. Notice that the dismissed finding is suppressed, and your review comes back clean!
 
 ---
 
@@ -102,7 +103,7 @@ Run `npx reviba review` again. Notice that the dismissed finding is suppressed, 
 Run the built-in diagnostic tool to verify your local environment:
 
 ```bash
-npx reviba doctor
+reviba doctor
 ```
 
 🎉 **Congratulations!** You've completed the Reviba quickstart. To set up automated pull request reviews on GitHub, add your provider API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `NVIDIA_API_KEY`, or `GOOGLE_API_KEY`) to your GitHub Repository Secrets; the workflow at `.github/workflows/reviba.yml` handles the rest.

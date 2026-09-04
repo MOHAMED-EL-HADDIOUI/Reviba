@@ -1,5 +1,9 @@
 # Reviba Real-World Validation Benchmark
 
+<p align="center">
+  <img src="../logo/logo.png" alt="Reviba Logo" width="160"/>
+</p>
+
 To prove that Reviba provides accurate, actionable code reviews beyond synthetic fixtures, we evaluated Reviba across three real-world open-source codebases:
 
 1. **`appsecco/dvna`**: Damn Vulnerable NodeJS Application (Real-world Express + Sequelize codebase containing documented OWASP Top 10 vulnerabilities).
@@ -93,3 +97,24 @@ To prove that Reviba provides accurate, actionable code reviews beyond synthetic
 1. **Static Analysis Alone is Noisy**: Naive AST or regex rules trigger high false-positive rates on normal strings and error messages.
 2. **Hybrid Verification Drives Precision**: The combination of Semgrep candidates + multi-provider LLM reasoning + Ground Truth line verification eliminates hallucinations while catching true CVEs.
 3. **Multi-File Authorization Remains a Challenge**: Taint tracking across disparate route handlers and session stores requires deep AST context and full-repo indexing.
+
+---
+
+## 📦 Addendum (2026-09-04): Packaging Regression Found & Fixed
+
+While building the features above, a scratch-repo check caught a serious
+packaging gap: **the built-in Semgrep rules (`packages/analyzers/rules/`)
+were never shipped next to the compiled output**, so every bundled/installed
+CLI and VS Code extension ran static analysis with zero built-in rules —
+silently. (Test-suite and src-tree runs were unaffected, which is why the
+numbers above still stand.)
+
+Evidence: a scratch repo with a textbook hardcoded secret reported
+`✔ No issues found! Clean diff.` through the real bundle while raw
+`semgrep` fired twice on the same file.
+
+Fix: post-build `scripts/copy-rules.mjs` ships rules into every `dist/`
+(`../rules` + `./rules` lookup), and the analyzer now WARNS loudly when no
+rules file resolves instead of degrading silently. Re-verified through the
+rebuilt bundle: the same scratch repo now reports the CRITICAL secret
+finding. Lesson recorded: validate the shipped artifact, not just `src`.

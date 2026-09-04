@@ -53,10 +53,10 @@ Detailed methodology and findings are documented in [`docs/validation.md`](https
 ```bash
 # In any git repository with uncommitted or staged changes (pick ONE provider key):
 export ANTHROPIC_API_KEY="sk-ant-..."   # or OPENAI_API_KEY, NVIDIA_API_KEY, GOOGLE_API_KEY
-npx reviba review --stats
+reviba review --stats
 
 # Or try offline dry-run mode (no API key needed):
-npx reviba review --dry-run
+reviba review --dry-run
 ```
 
 - Code: [github.com/reviba/reviba](https://github.com/reviba/reviba)

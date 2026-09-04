@@ -1,1 +1,1 @@
-{"root":["./src/index.ts"],"version":"5.9.3"}
+{"root":["./src/doctor.ts","./src/feedback.ts","./src/index.ts","./src/init.ts"],"version":"5.9.3"}

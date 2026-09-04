@@ -6,3 +6,4 @@ dist
 *.html
 .env
 .DS_Store
+fixtures/real-world/

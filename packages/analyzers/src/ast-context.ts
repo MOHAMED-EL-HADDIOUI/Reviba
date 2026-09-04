@@ -30,6 +30,8 @@ export class ASTContextExtractor {
     const ext = path.extname(filePath).toLowerCase();
     const isJsTs = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'].includes(ext);
     const isPython = ext === '.py';
+    const isGo = ext === '.go';
+    const isJava = ext === '.java';
 
     const contexts: EnclosingContext[] = [];
 
@@ -39,6 +41,12 @@ export class ASTContextExtractor {
         if (ctx) contexts.push(ctx);
       } else if (isPython) {
         const ctx = this.extractPythonContext(filePath, fileContent, range.start, range.end);
+        if (ctx) contexts.push(ctx);
+      } else if (isGo) {
+        const ctx = this.extractGoContext(filePath, fileContent, range.start, range.end);
+        if (ctx) contexts.push(ctx);
+      } else if (isJava) {
+        const ctx = this.extractJavaContext(filePath, fileContent, range.start, range.end);
         if (ctx) contexts.push(ctx);
       } else {
         const ctx = this.extractWindowContext(filePath, fileContent, range.start, range.end);
@@ -177,6 +185,138 @@ export class ASTContextExtractor {
         name: defName,
         kind: defKind,
         startLine: enclosingDefLine,
+        endLine: endIdx,
+        content: snippet
+      };
+    }
+
+    return this.extractWindowContext(filePath, sourceText, startLine, endLine);
+  }
+
+  private extractGoContext(
+    filePath: string,
+    sourceText: string,
+    startLine: number,
+    endLine: number
+  ): EnclosingContext | null {
+    const lines = sourceText.split(/\r?\n/);
+    const targetIdx = startLine - 1;
+
+    let enclosingLine = -1;
+    let name = '';
+    let kind: EnclosingContext['kind'] = 'function';
+
+    // Scan backward for func or struct
+    for (let i = targetIdx; i >= 0; i--) {
+      const line = lines[i];
+      const methodMatch = line.match(/^func\s*\([^)]+\)\s*([a-zA-Z_][a-zA-Z0-9_]*)/);
+      if (methodMatch) {
+        enclosingLine = i + 1;
+        name = methodMatch[1];
+        kind = 'method';
+        break;
+      }
+      const funcMatch = line.match(/^func\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
+      if (funcMatch) {
+        enclosingLine = i + 1;
+        name = funcMatch[1];
+        kind = 'function';
+        break;
+      }
+      const structMatch = line.match(/^type\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+struct/);
+      if (structMatch) {
+        enclosingLine = i + 1;
+        name = structMatch[1];
+        kind = 'class';
+        break;
+      }
+    }
+
+    if (enclosingLine > 0) {
+      let braceDepth = 0;
+      let endIdx = Math.min(lines.length, enclosingLine + this.maxContextLines);
+
+      for (let j = enclosingLine - 1; j < lines.length; j++) {
+        const line = lines[j];
+        for (const char of line) {
+          if (char === '{') braceDepth++;
+          if (char === '}') braceDepth--;
+        }
+        if (braceDepth === 0 && j >= targetIdx) {
+          endIdx = j + 1;
+          break;
+        }
+      }
+
+      const snippet = lines.slice(enclosingLine - 1, endIdx).join('\n');
+      return {
+        file: filePath,
+        name,
+        kind,
+        startLine: enclosingLine,
+        endLine: endIdx,
+        content: snippet
+      };
+    }
+
+    return this.extractWindowContext(filePath, sourceText, startLine, endLine);
+  }
+
+  private extractJavaContext(
+    filePath: string,
+    sourceText: string,
+    startLine: number,
+    endLine: number
+  ): EnclosingContext | null {
+    const lines = sourceText.split(/\r?\n/);
+    const targetIdx = startLine - 1;
+
+    let enclosingLine = -1;
+    let name = '';
+    let kind: EnclosingContext['kind'] = 'method';
+
+    for (let i = targetIdx; i >= 0; i--) {
+      const line = lines[i];
+      // Class definition
+      const classMatch = line.match(/(public\s+|private\s+)?class\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
+      if (classMatch && enclosingLine === -1) {
+        enclosingLine = i + 1;
+        name = classMatch[2];
+        kind = 'class';
+        break;
+      }
+      // Method definition (e.g. public void process(String x) {)
+      const methodMatch = line.match(/(public|private|protected|static|\s)+[\w<>\[\]]+\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\([^)]*\)\s*(\{|throws)/);
+      if (methodMatch) {
+        enclosingLine = i + 1;
+        name = methodMatch[2];
+        kind = 'method';
+        break;
+      }
+    }
+
+    if (enclosingLine > 0) {
+      let braceDepth = 0;
+      let endIdx = Math.min(lines.length, enclosingLine + this.maxContextLines);
+
+      for (let j = enclosingLine - 1; j < lines.length; j++) {
+        const line = lines[j];
+        for (const char of line) {
+          if (char === '{') braceDepth++;
+          if (char === '}') braceDepth--;
+        }
+        if (braceDepth === 0 && j >= targetIdx) {
+          endIdx = j + 1;
+          break;
+        }
+      }
+
+      const snippet = lines.slice(enclosingLine - 1, endIdx).join('\n');
+      return {
+        file: filePath,
+        name,
+        kind,
+        startLine: enclosingLine,
         endLine: endIdx,
         content: snippet
       };

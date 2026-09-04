@@ -5,21 +5,25 @@
   "bin": {
     "reviba": "./dist/index.js"
   },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "type": "module",
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsup",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@reviba/analyzers": "workspace:*",
-    "@reviba/core": "workspace:*",
-    "@reviba/github": "workspace:*",
-    "@reviba/llm": "workspace:*",
-    "@reviba/report": "workspace:*",
     "commander": "^13.1.0",
     "picocolors": "^1.1.1"
+  },
+  "devDependencies": {
+    "tsup": "^8.5.1"
   }
 }

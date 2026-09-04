@@ -53,19 +53,25 @@ export class StateStore {
   }
 
   public dismiss(
-    finding: Pick<Finding, 'id' | 'file' | 'rule_id' | 'category' | 'title'>,
+    finding: string | Pick<Finding, 'id' | 'file' | 'rule_id' | 'category' | 'title'>,
     reason: string = 'Dismissed by user'
   ): DismissedRecord {
+    const id = typeof finding === 'string' ? finding : finding.id;
+    const file = typeof finding === 'string' ? 'user-dismissed' : finding.file;
+    const category = typeof finding === 'string' ? 'maintainability' : finding.category;
+    const title = typeof finding === 'string' ? `Dismissed finding ${id}` : finding.title;
+    const rule_id = typeof finding === 'string' ? undefined : finding.rule_id;
+
     const record: DismissedRecord = {
-      id: finding.id,
-      file: finding.file,
-      rule_id: finding.rule_id,
-      category: finding.category,
-      title: finding.title,
+      id,
+      file,
+      rule_id,
+      category,
+      title,
       reason,
       dismissedAt: new Date().toISOString()
     };
-    this.data.dismissed[finding.id] = record;
+    this.data.dismissed[id] = record;
     this.save();
     return record;
   }

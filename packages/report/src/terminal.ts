@@ -1,11 +1,26 @@
 import pc from 'picocolors';
 import type { ReviewResult, Finding, Severity } from '@reviba/core';
 
+export interface TerminalRendererOptions {
+  quiet?: boolean;
+  verbose?: boolean;
+}
+
 export class TerminalRenderer {
+  private options: TerminalRendererOptions;
+
+  constructor(options: TerminalRendererOptions = {}) {
+    this.options = options;
+  }
+
   public render(result: ReviewResult): string {
+    if (this.options.quiet) {
+      return this.renderQuiet(result);
+    }
+
     const lines: string[] = [];
 
-    lines.push('\n' + pc.bold(pc.cyan('⚡ Reviba AI Code Review')) + ' ' + pc.dim(`(${result.filesReviewed.length} files reviewed)`));
+    lines.push('\n' + pc.bold(pc.cyan('⚡ Reviba AI Code Review')) + ' ' + pc.dim(`(${result.filesReviewed.length} file(s) reviewed)`));
     lines.push(pc.dim('─'.repeat(70)));
 
     if (result.findings.length === 0) {
@@ -40,9 +55,37 @@ export class TerminalRenderer {
       lines.push(pc.dim(`  Categories: ${cats}`));
     }
 
+    if (result.lowConfidenceFindings && result.lowConfidenceFindings.length > 0) {
+      lines.push(pc.dim(`  Low confidence: ${result.lowConfidenceFindings.length} issue(s) hidden (< threshold)`));
+    }
+
+    if (result.ungroundedDiscardedCount > 0) {
+      lines.push(pc.dim(`  Grounding: ${result.ungroundedDiscardedCount} hallucinated finding(s) safely filtered`));
+    }
+
     lines.push(pc.dim('  To dismiss a finding: reviba dismiss <finding-id>'));
     lines.push('');
 
+    return lines.join('\n');
+  }
+
+  private renderQuiet(result: ReviewResult): string {
+    if (result.findings.length === 0) {
+      return pc.green('✔ No issues found.');
+    }
+
+    const lines: string[] = [];
+    for (const f of result.findings) {
+      const sev = f.severity.toUpperCase().padEnd(10);
+      const coloredSev =
+        f.severity === 'critical'
+          ? pc.red(sev)
+          : f.severity === 'warning'
+          ? pc.yellow(sev)
+          : pc.cyan(sev);
+      const loc = `${f.file}:${f.line_start}`;
+      lines.push(`${coloredSev} ${pc.bold(loc)} - ${f.title} (${pc.dim(f.id)})`);
+    }
     return lines.join('\n');
   }
 
@@ -71,6 +114,10 @@ export class TerminalRenderer {
       for (const line of f.suggested_fix.split('\n')) {
         parts.push(pc.green(`    ${line}`));
       }
+    }
+
+    if (this.options.verbose && f.rule_id) {
+      parts.push(pc.dim(`  Rule: ${f.rule_id} | Status: ${f.status}`));
     }
 
     return parts.join('\n');

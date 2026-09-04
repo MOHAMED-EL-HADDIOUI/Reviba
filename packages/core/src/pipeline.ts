@@ -1,3 +1,6 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import ignoreFactory from 'ignore';
 import type {
   Finding,
   ReviewResult,
@@ -5,10 +8,14 @@ import type {
   EnclosingContext,
   RevibaConfig,
   Severity,
-  Category
+  Category,
+  ReviewStats
 } from './types.js';
 import { extractGitDiff, type GetDiffOptions } from './diff.js';
 import { StateStore } from './state.js';
+import { filterGroundedFindings } from './verifier.js';
+import { ResponseCache } from './cache.js';
+import { redactSecrets } from './redact.js';
 
 export interface StaticAnalyzerRunner {
   run(
@@ -34,7 +41,11 @@ export interface LLMReviewRunner {
     staticFindings: Finding[];
     astContexts: EnclosingContext[];
     customInstructions?: string;
-  }): Promise<{ findings: Finding[]; summary?: string }>;
+  }): Promise<{
+    findings: Finding[];
+    summary?: string;
+    usage?: { inputTokens: number; outputTokens: number; estimatedCostUsd: number };
+  }>;
 }
 
 export interface RunReviewOptions {
@@ -44,6 +55,11 @@ export interface RunReviewOptions {
   staticRunner?: StaticAnalyzerRunner;
   contextExtractor?: ContextExtractor;
   llmRunner?: LLMReviewRunner;
+  stateStore?: StateStore;
+  cache?: ResponseCache;
+  maxFiles?: number;
+  maxDiffSize?: number;
+  redact?: boolean;
   dryRun?: boolean;
 }
 
@@ -54,18 +70,59 @@ const SEVERITY_WEIGHTS: Record<Severity, number> = {
 };
 
 export async function runReviewPipeline(options: RunReviewOptions): Promise<ReviewResult> {
+  const startTime = Date.now();
   const { workspaceDir, diffOptions = {}, config } = options;
-  const stateStore = new StateStore(workspaceDir);
+  const stateStore = options.stateStore || new StateStore(workspaceDir);
+  const cache =
+    options.cache !== undefined
+      ? options.cache
+      : config.cacheEnabled !== false
+      ? new ResponseCache(workspaceDir)
+      : null;
+
+  let cacheHits = 0;
+  let cacheMisses = 0;
+  let redactedSecretsCount = 0;
+  let truncationNotice: string | undefined;
 
   // 1. Extract Git Diff
-  const { diffText, files } = await extractGitDiff({
+  let { diffText, files } = await extractGitDiff({
     workspaceDir,
     ...diffOptions
   });
 
-  const changedFiles = files
+  // Guard: Max diff size
+  const maxDiffSize = options.maxDiffSize ?? config.maxDiffSize ?? 500 * 1024;
+  const diffByteLength = Buffer.byteLength(diffText, 'utf-8');
+  if (diffByteLength > maxDiffSize) {
+    truncationNotice = `Diff size (${(diffByteLength / 1024).toFixed(0)} KB) exceeded max limit of ${(maxDiffSize / 1024).toFixed(0)} KB. Diff truncated for review.`;
+    console.warn(`[Reviba Guard] ${truncationNotice}`);
+    diffText = diffText.slice(0, maxDiffSize) + '\n\n... [Diff truncated by Reviba due to size limit]';
+  }
+
+  // Prepare ignore filter
+  const ig = ignoreFactory();
+  if (config.ignore && config.ignore.length > 0) {
+    ig.add(config.ignore);
+  }
+
+  let changedFiles = files
     .map((f) => f.to || f.from)
-    .filter((f): f is string => typeof f === 'string' && !f.startsWith('/dev/null'));
+    .filter((f): f is string => typeof f === 'string' && !f.startsWith('/dev/null'))
+    .filter((f) => !ig.ignores(f.replace(/\\/g, '/')));
+
+  // Guard: Max files
+  const maxFiles = options.maxFiles ?? config.maxFiles ?? 50;
+  if (changedFiles.length > maxFiles) {
+    const notice = `Review limited: modified ${changedFiles.length} files, exceeding limit of ${maxFiles}. Only first ${maxFiles} files analyzed.`;
+    truncationNotice = truncationNotice ? `${truncationNotice} ${notice}` : notice;
+    console.warn(`[Reviba Guard] ${notice}`);
+    changedFiles = changedFiles.slice(0, maxFiles);
+    files = files.filter((f) => {
+      const p = (f.to || f.from || '').replace(/^[ab]\//, '');
+      return changedFiles.includes(p);
+    });
+  }
 
   // If no files changed, return empty result
   if (changedFiles.length === 0) {
@@ -73,7 +130,20 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
       timestamp: new Date().toISOString(),
       filesReviewed: [],
       findings: [],
+      lowConfidenceFindings: [],
       dismissedCount: 0,
+      ungroundedDiscardedCount: 0,
+      truncationNotice,
+      stats: {
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        cacheHits: 0,
+        cacheMisses: 0,
+        redactedSecretsCount: 0,
+        executionTimeMs: Date.now() - startTime
+      },
       summary: {
         critical: 0,
         warning: 0,
@@ -89,11 +159,19 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     };
   }
 
+  // Optional Secret Redaction
+  const shouldRedact = options.redact ?? config.redactSecrets ?? false;
+  if (shouldRedact) {
+    const redDiff = redactSecrets(diffText);
+    diffText = redDiff.text;
+    redactedSecretsCount += redDiff.redactedCount;
+  }
+
   // 2. Map changed line ranges per file for targeted analysis
   const fileLineFilters = new Map<string, Array<{ start: number; end: number }>>();
   for (const f of files) {
     const filePath = (f.to || f.from || '').replace(/^[ab]\//, '').replace(/\\/g, '/');
-    if (filePath && f.changedLineRanges.length > 0) {
+    if (filePath && changedFiles.includes(filePath) && f.changedLineRanges.length > 0) {
       fileLineFilters.set(filePath, f.changedLineRanges);
     }
   }
@@ -109,6 +187,16 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     );
   }
 
+  if (shouldRedact && staticFindings.length > 0) {
+    for (const sf of staticFindings) {
+      if (sf.code_snippet) {
+        const red = redactSecrets(sf.code_snippet);
+        sf.code_snippet = red.text;
+        redactedSecretsCount += red.redactedCount;
+      }
+    }
+  }
+
   // 4. Extract AST Surrounding Context for Changed Hunks
   const astContexts: EnclosingContext[] = [];
   if (options.contextExtractor && config.analyzers?.treeSitter?.enabled !== false) {
@@ -118,16 +206,105 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     }
   }
 
-  // 5. Run LLM Reasoning Layer
+  // 5. Response Caching & LLM Reasoning Layer
   let rawFindings: Finding[] = [];
-  if (options.llmRunner) {
+  let llmUsage = { inputTokens: 0, outputTokens: 0, estimatedCostUsd: 0 };
+  const cachedFindingsByFile = new Map<string, Finding[]>();
+  const uncachedFiles: FileDiff[] = [];
+
+  if (cache) {
+    for (const f of files) {
+      const filePath = (f.to || f.from || '').replace(/^[ab]\//, '').replace(/\\/g, '/');
+      const fullPath = path.join(workspaceDir, filePath);
+      let fileContent = '';
+      if (fs.existsSync(fullPath)) {
+        try {
+          fileContent = fs.readFileSync(fullPath, 'utf-8');
+        } catch {
+          // ignore
+        }
+      }
+
+      const hunkText = f.hunks.map((h) => h.lines.join('\n')).join('\n');
+      const cacheKey = cache.computeKey(filePath, fileContent, hunkText, config.model || 'claude');
+      const cached = cache.get(cacheKey);
+
+      if (cached) {
+        cacheHits++;
+        cachedFindingsByFile.set(filePath, cached.findings);
+      } else {
+        cacheMisses++;
+        uncachedFiles.push(f);
+      }
+    }
+  } else {
+    uncachedFiles.push(...files);
+  }
+
+  // If there are uncached files and an LLM runner is configured, run LLM
+  if (options.llmRunner && uncachedFiles.length > 0) {
+    const uncachedPaths = uncachedFiles
+      .map((f) => (f.to || f.from || '').replace(/^[ab]\//, '').replace(/\\/g, '/'));
+    const relevantStatic = staticFindings.filter((sf) =>
+      uncachedPaths.includes(sf.file.replace(/\\/g, '/'))
+    );
+    const relevantAst = astContexts.filter((ac) =>
+      uncachedPaths.includes(ac.file.replace(/\\/g, '/'))
+    );
+
     const llmResult = await options.llmRunner.review({
       diffText,
-      files,
-      staticFindings,
-      astContexts
+      files: uncachedFiles,
+      staticFindings: relevantStatic,
+      astContexts: relevantAst
     });
-    rawFindings = llmResult.findings;
+
+    rawFindings.push(...llmResult.findings);
+    if (llmResult.usage) {
+      llmUsage = llmResult.usage;
+    }
+  }
+
+  // Add back findings from cache
+  for (const findings of cachedFindingsByFile.values()) {
+    rawFindings.push(...findings);
+  }
+
+  // 5.5 Ground Truth Verification: discard hallucinations that cite nonexistent lines/files or fabricated code
+  const { verified: verifiedLLMFindings, ungroundedDiscarded } = filterGroundedFindings(
+    rawFindings,
+    workspaceDir,
+    files
+  );
+
+  if (ungroundedDiscarded.length > 0) {
+    for (const item of ungroundedDiscarded) {
+      console.warn(
+        `[Reviba Grounding] Discarded ungrounded finding: ${item.finding.file}:${item.finding.line_start} - ${item.reason}`
+      );
+    }
+  }
+
+  // Save new verified findings into cache
+  if (cache && uncachedFiles.length > 0) {
+    for (const f of uncachedFiles) {
+      const filePath = (f.to || f.from || '').replace(/^[ab]\//, '').replace(/\\/g, '/');
+      const fullPath = path.join(workspaceDir, filePath);
+      let fileContent = '';
+      if (fs.existsSync(fullPath)) {
+        try {
+          fileContent = fs.readFileSync(fullPath, 'utf-8');
+        } catch {
+          // ignore
+        }
+      }
+      const hunkText = f.hunks.map((h) => h.lines.join('\n')).join('\n');
+      const cacheKey = cache.computeKey(filePath, fileContent, hunkText, config.model || 'claude');
+      const fileFindings = verifiedLLMFindings.filter(
+        (vf) => vf.file.replace(/\\/g, '/') === filePath
+      );
+      cache.set(cacheKey, fileFindings);
+    }
   }
 
   // 6. Merge & Deduplicate Findings
@@ -138,9 +315,8 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     mergedMap.set(sf.id, sf);
   }
 
-  // Overwrite or append LLM findings
-  for (const lf of rawFindings) {
-    // Check if an existing static finding covers the same span
+  // Overwrite or append verified LLM findings
+  for (const lf of verifiedLLMFindings) {
     let matchedKey: string | null = null;
     for (const [key, existing] of mergedMap.entries()) {
       if (
@@ -169,26 +345,50 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
 
   const allFindings = Array.from(mergedMap.values());
 
-  // Filter by minSeverity and confidenceThreshold
+  // Apply Severity Overrides (e.g. downgrade/upgrade rule)
+  if (config.severityOverrides) {
+    for (const f of allFindings) {
+      if (f.rule_id && config.severityOverrides[f.rule_id]) {
+        f.severity = config.severityOverrides[f.rule_id];
+      } else if (config.severityOverrides[f.title]) {
+        f.severity = config.severityOverrides[f.title];
+      }
+    }
+  }
+
+  // Filter by minSeverity and partition by confidenceThreshold
   const minSevWeight = SEVERITY_WEIGHTS[config.minSeverity || 'suggestion'] || 1;
   const confThreshold = config.confidenceThreshold ?? 0.6;
 
-  const qualifiedFindings = allFindings.filter((f) => {
+  const qualifiedFindings: Finding[] = [];
+  const lowConfidenceFindings: Finding[] = [];
+
+  for (const f of allFindings) {
     const weight = SEVERITY_WEIGHTS[f.severity] || 1;
-    return weight >= minSevWeight && f.confidence >= confThreshold;
-  });
+    if (weight < minSevWeight) continue;
+
+    if (f.confidence >= confThreshold) {
+      qualifiedFindings.push(f);
+    } else {
+      lowConfidenceFindings.push(f);
+    }
+  }
 
   // Sort by severity (critical first) then confidence (highest first)
-  qualifiedFindings.sort((a, b) => {
+  const sortFn = (a: Finding, b: Finding) => {
     const diffSev = (SEVERITY_WEIGHTS[b.severity] || 1) - (SEVERITY_WEIGHTS[a.severity] || 1);
     if (diffSev !== 0) return diffSev;
     return b.confidence - a.confidence;
-  });
+  };
+
+  qualifiedFindings.sort(sortFn);
+  lowConfidenceFindings.sort(sortFn);
 
   // 7. Filter Dismissed Findings from StateStore
   const { active, dismissedCount } = stateStore.filterFindings(qualifiedFindings);
+  const { active: activeLowConf } = stateStore.filterFindings(lowConfidenceFindings);
 
-  // 8. Build Review Result Summary
+  // 8. Build Review Result Summary & Stats
   const summary = {
     critical: 0,
     warning: 0,
@@ -211,11 +411,27 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     }
   }
 
+  const executionTimeMs = Date.now() - startTime;
+  const stats: ReviewStats = {
+    inputTokens: llmUsage.inputTokens,
+    outputTokens: llmUsage.outputTokens,
+    totalTokens: llmUsage.inputTokens + llmUsage.outputTokens,
+    estimatedCostUsd: llmUsage.estimatedCostUsd,
+    cacheHits,
+    cacheMisses,
+    redactedSecretsCount,
+    executionTimeMs
+  };
+
   return {
     timestamp: new Date().toISOString(),
     filesReviewed: changedFiles,
     findings: active,
+    lowConfidenceFindings: activeLowConf,
     dismissedCount,
+    ungroundedDiscardedCount: ungroundedDiscarded.length,
+    truncationNotice,
+    stats,
     summary
   };
 }

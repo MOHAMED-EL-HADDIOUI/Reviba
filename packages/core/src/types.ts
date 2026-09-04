@@ -68,6 +68,17 @@ export interface FileContextMap {
   diff: FileDiff;
 }
 
+export interface ReviewStats {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  cacheHits: number;
+  cacheMisses: number;
+  redactedSecretsCount: number;
+  executionTimeMs: number;
+}
+
 export interface ReviewResult {
   timestamp: string;
   repository?: string;
@@ -75,7 +86,11 @@ export interface ReviewResult {
   baseRef?: string;
   filesReviewed: string[];
   findings: Finding[];
+  lowConfidenceFindings: Finding[];
   dismissedCount: number;
+  ungroundedDiscardedCount: number;
+  truncationNotice?: string;
+  stats?: ReviewStats;
   summary: {
     critical: number;
     warning: number;
@@ -87,11 +102,13 @@ export interface ReviewResult {
 export interface SemgrepAnalyzerConfig {
   enabled?: boolean;
   config?: string[];
+  timeoutMs?: number;
 }
 
 export interface ESLintAnalyzerConfig {
   enabled?: boolean;
   configPath?: string;
+  timeoutMs?: number;
 }
 
 export interface TreeSitterConfig {
@@ -99,15 +116,32 @@ export interface TreeSitterConfig {
   maxContextLines?: number;
 }
 
+export interface RevibaTimeouts {
+  semgrepMs?: number;
+  eslintMs?: number;
+  llmMs?: number;
+}
+
 export interface RevibaConfig {
+  preset?: 'default' | 'cheap' | 'thorough';
   minSeverity?: Severity;
   confidenceThreshold?: number;
+  failOnSeverity?: Severity;
   model?: string;
+  triageModel?: string;
+  maxFiles?: number;
+  maxDiffSize?: number;
+  batchTokenLimit?: number;
+  cacheEnabled?: boolean;
+  redactSecrets?: boolean;
+  timeouts?: RevibaTimeouts;
+  severityOverrides?: Record<string, Severity>;
   analyzers?: {
     semgrep?: SemgrepAnalyzerConfig;
     eslint?: ESLintAnalyzerConfig;
     treeSitter?: TreeSitterConfig;
   };
+  plugins?: string[];
   ignore?: string[];
 }
 

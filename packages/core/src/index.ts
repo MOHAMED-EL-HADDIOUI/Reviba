@@ -3,3 +3,8 @@ export * from './diff.js';
 export * from './state.js';
 export * from './config.js';
 export * from './pipeline.js';
+export * from './verifier.js';
+export * from './cache.js';
+export * from './redact.js';
+export * from './plugin-api.js';
+export * from './telemetry.js';

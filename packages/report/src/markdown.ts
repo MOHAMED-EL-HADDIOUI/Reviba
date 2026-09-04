@@ -54,6 +54,20 @@ export class MarkdownRenderer {
       sections.push('---\n');
     }
 
+    if (result.lowConfidenceFindings && result.lowConfidenceFindings.length > 0) {
+      sections.push('<details>');
+      sections.push(`<summary>🔍 <b>Low-Confidence Findings (${result.lowConfidenceFindings.length})</b></summary>\n`);
+      for (const lf of result.lowConfidenceFindings) {
+        sections.push(`- **[${lf.severity.toUpperCase()}]** \`${lf.file}:${lf.line_start}\` — ${lf.title} (confidence: ${(lf.confidence * 100).toFixed(0)}%)`);
+        sections.push(`  *${lf.explanation}*`);
+      }
+      sections.push('\n</details>\n');
+    }
+
+    if (result.ungroundedDiscardedCount > 0) {
+      sections.push(`\n<sub>🛡️ *${result.ungroundedDiscardedCount} hallucinated finding(s) filtered out by Ground Truth Verifier.*</sub>\n`);
+    }
+
     return sections.join('\n');
   }
 
@@ -73,8 +87,16 @@ export class MarkdownRenderer {
       lines.push('```');
     }
 
-    lines.push('', `<sub>Finding ID: \`${f.id}\` — Dismiss with \`reviba dismiss ${f.id}\`</sub>`);
+    lines.push(
+      '',
+      `<!-- reviba-finding-id: ${f.id} -->`,
+      `<sub>Finding ID: \`${f.id}\` — Dismiss with \`reviba dismiss ${f.id}\`</sub>`
+    );
 
     return lines.join('\n');
+  }
+
+  public renderPRSummary(result: ReviewResult): string {
+    return `<!-- reviba-pr-summary -->\n${this.render(result)}`;
   }
 }

@@ -1,0 +1,16 @@
+{
+  "name": "reviba-plugin-console-log",
+  "version": "1.0.0",
+  "description": "Example custom Reviba analyzer plugin to detect forgotten console.log calls",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@reviba/core": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

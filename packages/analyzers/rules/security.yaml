@@ -1,0 +1,145 @@
+rules:
+  - id: python-sql-injection-fstring
+    patterns:
+      - pattern-either:
+          - pattern: $CURSOR.execute(f"...{$VAR}...")
+          - pattern: $QUERY = f"...{$VAR}..."
+          - pattern: $DB.execute(f"...{$VAR}...")
+    message: "Detected potential SQL injection via f-string query formatting. Use parameterized queries instead."
+    languages: [python]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: ["CWE-89: SQL Injection"]
+      confidence: HIGH
+
+  - id: python-path-traversal-open
+    patterns:
+      - pattern: open(os.path.join($...ARGS), ...)
+    message: "Potential path traversal vulnerability reading file without path sanitization or realpath verification."
+    languages: [python]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: ["CWE-22: Path Traversal"]
+      confidence: MEDIUM
+
+  - id: javascript-hardcoded-secret
+    patterns:
+      - pattern-regex: "(?:const|let|var)\\s+(?:[a-zA-Z0-9_]*(?:SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|AUTH_?KEY|PASSWORD|ADMIN_TOKEN)[a-zA-Z0-9_]*)\\s*=\\s*['\"][^'\"]{8,}['\"]"
+    message: "Hardcoded secret or credential token detected in source code."
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: ["CWE-798: Use of Hard-coded Credentials"]
+      confidence: HIGH
+
+  - id: javascript-async-foreach
+    patterns:
+      - pattern: $ARR.forEach(async ($ITEM) => { ... })
+    message: "Using async callback in Array.prototype.forEach does not wait for execution. Use for...of or Promise.all instead."
+    languages: [javascript, typescript]
+    severity: WARNING
+    metadata:
+      category: bug
+      confidence: HIGH
+
+  - id: javascript-sql-injection-concat
+    patterns:
+      - pattern-either:
+          - pattern: $DB.query($STR + ..., ...)
+          - pattern: $DB.sequelize.query($STR + ..., ...)
+          - pattern: |
+              var $QUERY = $STR + ...;
+              ...
+              $DB.sequelize.query($QUERY, ...);
+          - pattern: |
+              const $QUERY = $STR + ...;
+              ...
+              $DB.query($QUERY, ...);
+    message: "Potential SQL injection via raw query string concatenation. Use parameterized replacements (:param) instead."
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: ["CWE-89: SQL Injection"]
+      confidence: HIGH
+
+  - id: javascript-command-injection-exec
+    patterns:
+      - pattern-either:
+          - pattern: exec($CMD + ..., ...)
+          - pattern: child_process.exec($CMD + ..., ...)
+    message: "Potential command injection executing shell command with concatenated input. Use execFile or spawn with argument array."
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: ["CWE-78: Command Injection"]
+      confidence: HIGH
+
+  - id: go-sql-injection-sprintf
+    patterns:
+      - pattern-either:
+          - pattern: $DB.Query(fmt.Sprintf(...))
+          - pattern: $DB.QueryRow(fmt.Sprintf(...))
+          - pattern: $DB.Exec(fmt.Sprintf(...))
+          - pattern: |
+              $QUERY := fmt.Sprintf(...)
+              ...
+              $DB.QueryRow($QUERY)
+          - pattern: |
+              $QUERY := fmt.Sprintf(...)
+              ...
+              $DB.Query($QUERY)
+    message: "Detected SQL injection in Go using fmt.Sprintf to format query parameters. Use parameterized queries ($1, $2 or ?) instead."
+    languages: [go]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: ["CWE-89: SQL Injection"]
+      confidence: HIGH
+
+  - id: go-hardcoded-secret
+    patterns:
+      - pattern-either:
+          - pattern: const $SECRET = "..."
+    message: "Hardcoded secret or token detected in Go source code."
+    languages: [go]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: ["CWE-798: Use of Hard-coded Credentials"]
+      confidence: HIGH
+
+  - id: java-sql-injection-concat
+    patterns:
+      - pattern-either:
+          - pattern: $STMT.executeQuery($QUERY + ...)
+          - pattern: $STMT.executeUpdate($QUERY + ...)
+          - pattern: $STMT.execute($QUERY + ...)
+          - pattern: |
+              String $QUERY = $STR + ...;
+              ...
+              $STMT.executeQuery($QUERY);
+    message: "Potential SQL injection in Java via string concatenation into Statement execution. Use PreparedStatement with parameterized values."
+    languages: [java]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: ["CWE-89: SQL Injection"]
+      confidence: HIGH
+
+  - id: java-command-injection-runtime
+    patterns:
+      - pattern-either:
+          - pattern: Runtime.getRuntime().exec(...)
+          - pattern: new ProcessBuilder(...)
+    message: "Unsafe system command execution. Ensure command and arguments are strictly validated against allowlists."
+    languages: [java]
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: ["CWE-78: Command Injection"]
+      confidence: HIGH

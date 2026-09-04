@@ -47,9 +47,18 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
       run: |
+        PR_ARG=""
+        if [ -n "${{ github.event.pull_request.number }}" ]; then
+          PR_ARG="--pr ${{ github.event.pull_request.number }}"
+        fi
+
+        FAIL_FLAG=""
+        if [ "${{ inputs.fail-on-critical }}" = "false" ]; then
+          FAIL_FLAG="--no-fail-on-critical"
+        fi
+
         npx reviba review \
-          --base ${{ github.base_ref || 'main' }} \
-          --head ${{ github.head_ref || 'HEAD' }} \
+          $PR_ARG \
           --format ${{ inputs.format }} \
           --min-severity ${{ inputs.min-severity }} \
-          --fail-on-critical=${{ inputs.fail-on-critical }}
+          $FAIL_FLAG

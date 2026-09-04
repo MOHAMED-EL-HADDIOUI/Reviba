@@ -16,13 +16,19 @@ describe('Review Pipeline End-to-End', () => {
   });
 
   it('runs full pipeline with diff, static analyzer, AST context, and LLM reasoning', async () => {
+    const pyContent = `import sqlite3
+def get_user(db, username):
+    query = f"SELECT * FROM users WHERE name = '{username}'"
+    return db.execute(query).fetchone()`;
+    fs.writeFileSync(path.join(tempDir, 'app.py'), pyContent, 'utf-8');
+
     const rawDiff = `
 diff --git a/app.py b/app.py
 new file mode 100644
 index 0000000..c42611a
 --- /dev/null
 +++ b/app.py
-@@ -0,0 +1,5 @@
+@@ -0,0 +1,4 @@
 +import sqlite3
 +def get_user(db, username):
 +    query = f"SELECT * FROM users WHERE name = '{username}'"

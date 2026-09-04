@@ -3,6 +3,12 @@ import type { AnalyzerPlugin, AnalyzerOptions } from './types.js';
 import { SemgrepAnalyzer } from './semgrep.js';
 import { ESLintAnalyzer } from './eslint.js';
 
+export interface AnalyzerRunConfig {
+  enabled?: boolean;
+  timeoutMs?: number;
+  [key: string]: unknown;
+}
+
 export class AnalyzerRegistry {
   private plugins: Map<string, AnalyzerPlugin> = new Map();
 
@@ -22,7 +28,7 @@ export class AnalyzerRegistry {
   public async runAll(
     files: string[],
     options: AnalyzerOptions,
-    enabledAnalyzers?: Record<string, { enabled?: boolean }>
+    enabledAnalyzers?: Record<string, AnalyzerRunConfig>
   ): Promise<Finding[]> {
     const promises: Promise<Finding[]>[] = [];
 
@@ -30,12 +36,10 @@ export class AnalyzerRegistry {
       if (enabledAnalyzers && enabledAnalyzers[name]?.enabled === false) {
         continue;
       }
-      promises.push(
-        plugin.analyze(files, options).catch((err) => {
-          console.warn(`Analyzer ${name} encountered an error:`, err);
-          return [];
-        })
-      );
+
+      const timeoutMs = enabledAnalyzers?.[name]?.timeoutMs ?? (name === 'semgrep' ? 60000 : 30000);
+
+      promises.push(this.runWithResilience(plugin, files, options, timeoutMs));
     }
 
     const results = await Promise.all(promises);
@@ -50,5 +54,43 @@ export class AnalyzerRegistry {
     }
 
     return Array.from(unique.values());
+  }
+
+  private async runWithResilience(
+    plugin: AnalyzerPlugin,
+    files: string[],
+    options: AnalyzerOptions,
+    timeoutMs: number
+  ): Promise<Finding[]> {
+    const name = plugin.name;
+
+    try {
+      // 1. Circuit Breaker Availability Check
+      const available = await plugin.isAvailable();
+      if (!available) {
+        console.warn(
+          `[Reviba Circuit Breaker] Analyzer "${name}" is not installed or available on this system. Skipping gracefully.`
+        );
+        return [];
+      }
+
+      // 2. Stage Execution with Configurable Timeout
+      const analyzePromise = plugin.analyze(files, options);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        const timer = setTimeout(() => {
+          reject(new Error(`Analyzer "${name}" timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+        if (typeof timer.unref === 'function') {
+          timer.unref();
+        }
+      });
+
+      return await Promise.race([analyzePromise, timeoutPromise]);
+    } catch (err) {
+      console.warn(
+        `[Reviba Circuit Breaker] Analyzer "${name}" encountered an error or timed out: ${(err as Error).message || err}. Skipping to preserve pipeline.`
+      );
+      return [];
+    }
   }
 }

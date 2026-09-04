@@ -5,8 +5,10 @@ import { Command } from 'commander';
 import pc from 'picocolors';
 import {
   loadConfig,
+  validateConfig,
   runReviewPipeline,
   StateStore,
+  TelemetryClient,
   type ReviewResult,
   type Severity,
   type RevibaConfig
@@ -20,6 +22,9 @@ import {
   HtmlRenderer
 } from '@reviba/report';
 import { GitHubReviewer } from '@reviba/github';
+import { runInit, type InitOptions } from './init.js';
+import { runDoctor } from './doctor.js';
+import { runFeedbackCommand, type FeedbackOptions } from './feedback.js';
 
 const program = new Command();
 
@@ -43,6 +48,14 @@ interface ReviewCmdOptions {
   githubToken?: string;
   githubRepo?: string;
   failOnCritical?: boolean;
+  stats?: boolean;
+  redact?: boolean;
+  maxFiles?: string;
+  maxDiffSize?: string;
+  cache?: boolean;
+  quiet?: boolean;
+  verbose?: boolean;
+  preset?: 'default' | 'cheap' | 'thorough';
 }
 
 program
@@ -61,17 +74,52 @@ program
   .option('--pr <number>', 'GitHub Pull Request number to review')
   .option('--github-token <token>', 'GitHub personal access token (or GITHUB_TOKEN env)')
   .option('--github-repo <owner/repo>', 'GitHub repository (e.g. owner/repo, or GITHUB_REPOSITORY env)')
-  .option('--fail-on-critical', 'Exit with code 1 if any critical findings are detected', true)
+  .option('--no-fail-on-critical', 'Do not exit with code 1 if critical findings are detected')
+  .option('--stats', 'Display token usage, cost estimation, cache hits, and performance statistics')
+  .option('--redact', 'Mask secret tokens, private keys, and API credentials before sending to LLM')
+  .option('--max-files <number>', 'Maximum number of files to analyze before truncating review')
+  .option('--max-diff-size <bytes>', 'Maximum diff size in bytes before truncating')
+  .option('--no-cache', 'Disable response caching in .reviba/cache/')
+  .option('-q, --quiet', 'Minimal output showing only findings (suppresses banners and stats)')
+  .option('-v, --verbose', 'Verbose output with execution breakdown and rule identifiers')
+  .option('--preset <preset>', 'Configuration preset: default, cheap (Haiku+fast), thorough (deep analysis)')
   .action(async (opts: ReviewCmdOptions) => {
+    const startTime = Date.now();
     try {
       const workspaceDir = process.cwd();
       const config: RevibaConfig = loadConfig(workspaceDir, opts.config);
+
+      // Apply preset first so individual flags can override
+      if (opts.preset) {
+        config.preset = opts.preset;
+        if (opts.preset === 'cheap') {
+          config.model = 'claude-3-5-haiku-20241022';
+          config.confidenceThreshold = 0.8;
+          config.batchTokenLimit = 10000;
+        } else if (opts.preset === 'thorough') {
+          config.model = 'claude-3-7-sonnet-20250219';
+          config.confidenceThreshold = 0.5;
+          config.batchTokenLimit = 20000;
+        }
+      }
 
       if (opts.minSeverity) {
         config.minSeverity = opts.minSeverity;
       }
       if (opts.confidence) {
         config.confidenceThreshold = parseFloat(opts.confidence);
+      }
+      if (opts.redact) {
+        config.redactSecrets = true;
+      }
+      if (opts.cache === false) {
+        config.cacheEnabled = false;
+      }
+      if (opts.maxFiles) {
+        config.maxFiles = parseInt(opts.maxFiles, 10);
+      }
+      if (opts.maxDiffSize) {
+        config.maxDiffSize = parseInt(opts.maxDiffSize, 10);
       }
 
       const analyzerRegistry = new AnalyzerRegistry();
@@ -88,12 +136,15 @@ program
 
         if (!token || !repoStr) {
           console.error(pc.red('Error: Both GITHUB_TOKEN and GITHUB_REPOSITORY are required for --pr reviews.'));
+          console.error(pc.dim('  • Set via environment: export GITHUB_TOKEN="..." export GITHUB_REPOSITORY="owner/repo"'));
           process.exit(1);
         }
 
         const [owner, repo] = repoStr.split('/');
         const gh = new GitHubReviewer({ token, owner, repo, pullNumber: prNumber });
-        console.log(pc.cyan(`Fetching PR #${prNumber} diff from GitHub...`));
+        if (!opts.quiet) {
+          console.log(pc.cyan(`Fetching PR #${prNumber} diff from GitHub...`));
+        }
         rawDiff = await gh.fetchPRDiff();
       }
 
@@ -101,22 +152,29 @@ program
       const apiKey = process.env.ANTHROPIC_API_KEY;
       const isDryRun = opts.dryRun || (!apiKey && !process.env.CI);
 
-      if (isDryRun && !opts.dryRun) {
+      if (isDryRun && !opts.dryRun && !opts.quiet) {
         console.log(pc.yellow('Notice: ANTHROPIC_API_KEY not found. Running in dry-run / static verification mode.'));
       }
 
       const llmRunner = isDryRun
         ? new MockReviewClient()
         : new ClaudeReviewClient({
-            model: config.model
+            model: config.model,
+            triageModel: config.triageModel,
+            batchTokenLimit: config.batchTokenLimit
           });
 
-      console.log(pc.dim('Running Reviba review pipeline...'));
+      if (!opts.quiet) {
+        console.log(pc.dim('Running Reviba review pipeline...'));
+      }
 
       const result = await runReviewPipeline({
         workspaceDir,
         config,
         dryRun: isDryRun,
+        redact: opts.redact,
+        maxFiles: config.maxFiles,
+        maxDiffSize: config.maxDiffSize,
         diffOptions: {
           workspaceDir,
           staged: opts.staged,
@@ -127,7 +185,7 @@ program
         },
         staticRunner: {
           run: async (files, dir, filters, cfg) => {
-            return analyzerRegistry.runAll(files, { workspaceDir: dir, fileLineFilters: filters }, cfg);
+            return analyzerRegistry.runAll(files, { workspaceDir: dir, fileLineFilters: filters }, cfg as any);
           }
         },
         contextExtractor: {
@@ -158,7 +216,10 @@ program
           break;
         case 'terminal':
         default:
-          formattedOutput = new TerminalRenderer().render(result);
+          formattedOutput = new TerminalRenderer({
+            quiet: opts.quiet,
+            verbose: opts.verbose
+          }).render(result);
           break;
       }
 
@@ -170,6 +231,38 @@ program
         console.log(formattedOutput);
       }
 
+      // First-run friendly guidance when 0 files changed
+      if (result.filesReviewed.length === 0 && !opts.quiet) {
+        console.log(pc.yellow('ℹ No modified files detected in current git workspace.'));
+        console.log(pc.dim('  • To review staged changes:   reviba review --staged'));
+        console.log(pc.dim('  • To compare with a branch:   reviba review --base main'));
+        console.log(pc.dim('  • To inspect a commit:        reviba review --commit <hash>\n'));
+      }
+
+      // Display truncation notice if present
+      if (result.truncationNotice && !opts.quiet) {
+        console.log(pc.yellow(`⚠ ${result.truncationNotice}\n`));
+      }
+
+      // Display stats if requested
+      if (opts.stats && result.stats && !opts.quiet) {
+        const s = result.stats;
+        console.log(pc.bold(pc.cyan('⚡ Reviba Run Statistics:')));
+        console.log(`  Execution time:   ${pc.bold((s.executionTimeMs / 1000).toFixed(2))}s`);
+        console.log(`  Tokens:           ${pc.bold(s.inputTokens)} in, ${pc.bold(s.outputTokens)} out (${pc.bold(s.totalTokens)} total)`);
+        console.log(`  Estimated cost:   ${pc.green(`$${s.estimatedCostUsd.toFixed(4)}`)}`);
+        console.log(`  Cache:            ${pc.cyan(s.cacheHits)} hit(s), ${pc.dim(s.cacheMisses)} miss(es)`);
+        if (s.redactedSecretsCount > 0) {
+          console.log(`  Redaction:        ${pc.yellow(`${s.redactedSecretsCount} sensitive token(s) masked`)}`);
+        }
+        console.log('');
+      }
+
+      // Track non-blocking telemetry if opted in
+      const durationMs = Date.now() - startTime;
+      const telemetry = new TelemetryClient(workspaceDir, config);
+      await telemetry.trackReview(result, durationMs, isDryRun);
+
       // If PR review was requested and not in dry-run, post to GitHub
       if (prNumber && !isDryRun) {
         const token = opts.githubToken || process.env.GITHUB_TOKEN!;
@@ -178,48 +271,126 @@ program
         const gh = new GitHubReviewer({ token, owner, repo, pullNumber: prNumber });
         console.log(pc.cyan(`Posting review comments to GitHub PR #${prNumber}...`));
         const postRes = await gh.postReview(result);
-        console.log(pc.green(`✔ Review posted successfully (${postRes.commentsPosted} comments).`));
+        console.log(
+          pc.green(
+            `✔ Review posted (${postRes.commentsCreated} created, ${postRes.commentsUpdated} updated, summary ${postRes.summaryUpdated ? 'synced' : 'skipped'}).`
+          )
+        );
       }
 
       // Exit code handling for CI
-      if (opts.failOnCritical && result.summary.critical > 0) {
+      const failSev = config.failOnSeverity || 'critical';
+      const failCondition =
+        failSev === 'critical'
+          ? result.summary.critical > 0
+          : failSev === 'warning'
+          ? result.summary.critical > 0 || result.summary.warning > 0
+          : result.findings.length > 0;
+
+      if (opts.failOnCritical !== false && failCondition) {
         process.exit(1);
       }
     } catch (err: unknown) {
-      console.error(pc.red(`\nReviba Error: ${(err as Error).message || err}`));
+      const msg = (err as Error).message || String(err);
+      if (msg.includes('not a git repository') || msg.includes('fatal: not a git')) {
+        console.error(pc.red('\n✖ Reviba Error: Current directory is not inside a git repository.'));
+        console.error(pc.dim('  • Run "git init" to initialize a git repository here'));
+        console.error(pc.dim('  • Or cd into your project repository before running reviba.\n'));
+      } else if (msg.includes('Anthropic API key is not configured')) {
+        console.error(pc.red('\n✖ Reviba Error: Anthropic API key is not configured.'));
+        console.error(pc.dim('  • Set your key: export ANTHROPIC_API_KEY="sk-ant-..."'));
+        console.error(pc.dim('  • Or run in offline dry-run mode: reviba review --dry-run\n'));
+      } else {
+        console.error(pc.red(`\n✖ Reviba Error: ${msg}`));
+      }
       process.exit(1);
     }
   });
 
 program
+  .command('init')
+  .description('Interactive setup wizard to initialize reviba.config.json, .reviba/ignore, and CI workflows')
+  .option('-y, --yes', 'Accept default configuration without interactive prompts')
+  .option('--force', 'Overwrite existing configuration and workflow files')
+  .option('--no-workflow', 'Do not generate GitHub Actions workflow')
+  .action((opts: InitOptions) => {
+    runInit(opts, process.cwd());
+  });
+
+program
+  .command('doctor')
+  .description('Run environment diagnostic checklist (Node.js, Git, Semgrep, ESLint, API key, cache)')
+  .action(async () => {
+    const success = await runDoctor(process.cwd());
+    if (!success) {
+      process.exit(1);
+    }
+  });
+
+const configCmd = program.command('config').description('Manage and validate Reviba configuration');
+
+configCmd
+  .command('validate')
+  .description('Validate reviba.config.json against schema')
+  .option('-c, --config <path>', 'Path to configuration file', 'reviba.config.json')
+  .action((opts: { config: string }) => {
+    const configPath = path.resolve(process.cwd(), opts.config);
+    if (!fs.existsSync(configPath)) {
+      console.error(pc.red(`Error: Configuration file not found at ${configPath}`));
+      process.exit(1);
+    }
+
+    try {
+      const raw = fs.readFileSync(configPath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      const validation = validateConfig(parsed);
+
+      if (validation.valid) {
+        console.log(pc.green(`✔ Configuration file at ${opts.config} is strictly valid.`));
+      } else {
+        console.error(pc.red(`✖ Configuration validation failed for ${opts.config}:`));
+        for (const err of validation.errors || []) {
+          console.error(pc.red(`  • ${err}`));
+        }
+        process.exit(1);
+      }
+    } catch (err) {
+      console.error(pc.red(`✖ Failed to parse JSON configuration: ${(err as Error).message}`));
+      process.exit(1);
+    }
+  });
+
+program
+  .command('feedback')
+  .description('Generate pre-populated GitHub issue template with diagnostic information')
+  .option('-t, --type <type>', 'Issue type: bug, false-positive, feature', 'bug')
+  .option('--title <title>', 'Issue title')
+  .action((opts: FeedbackOptions) => {
+    runFeedbackCommand(opts, process.cwd());
+  });
+
+program
   .command('dismiss <findingId>')
   .description('Dismiss a finding so Reviba will suppress it in future reviews')
-  .option('-r, --reason <reason>', 'Reason for dismissal', 'Dismissed by developer')
+  .option('-r, --reason <reason>', 'Reason for dismissal', 'Dismissed by reviewer')
   .action((findingId: string, opts: { reason: string }) => {
-    const store = new StateStore();
-    const record = store.dismiss(
-      {
-        id: findingId,
-        file: 'user-dismissed',
-        category: 'maintainability',
-        title: `Dismissed finding ${findingId}`
-      },
-      opts.reason
-    );
-    console.log(pc.green(`✔ Dismissed finding: ${findingId}`));
-    console.log(pc.dim(`  Reason: ${record.reason}`));
+    const store = new StateStore(process.cwd());
+    store.dismiss(findingId, opts.reason);
+    console.log(pc.green(`✔ Finding ${findingId} dismissed.`));
+    console.log(pc.dim(`  Reason: "${opts.reason}"`));
+    console.log(pc.dim(`  Reviba will not report this finding again.`));
   });
 
 program
   .command('undismiss <findingId>')
   .description('Restore a previously dismissed finding')
   .action((findingId: string) => {
-    const store = new StateStore();
-    const success = store.undismiss(findingId);
-    if (success) {
-      console.log(pc.green(`✔ Restored finding: ${findingId}`));
+    const store = new StateStore(process.cwd());
+    const restored = store.undismiss(findingId);
+    if (restored) {
+      console.log(pc.green(`✔ Finding ${findingId} restored to active review status.`));
     } else {
-      console.log(pc.yellow(`Finding ${findingId} was not found in dismissed state.`));
+      console.log(pc.yellow(`Finding ${findingId} was not in dismissed state.`));
     }
   });
 
@@ -227,32 +398,24 @@ program
   .command('state')
   .description('List or manage dismissed findings')
   .option('--clear', 'Clear all dismissed findings')
-  .option('--json', 'Output dismissed findings in JSON format')
-  .action((opts: { clear?: boolean; json?: boolean }) => {
-    const store = new StateStore();
-
+  .action((opts: { clear?: boolean }) => {
+    const store = new StateStore(process.cwd());
     if (opts.clear) {
       store.clear();
-      console.log(pc.green('✔ Reviba state cleared. All previously dismissed findings are restored.'));
+      console.log(pc.green('✔ All dismissed findings cleared.'));
       return;
     }
 
     const dismissed = store.listDismissed();
-    if (opts.json) {
-      console.log(JSON.stringify(dismissed, null, 2));
-      return;
-    }
-
     if (dismissed.length === 0) {
-      console.log(pc.dim('No dismissed findings in state.'));
+      console.log(pc.dim('No findings currently dismissed.'));
       return;
     }
 
     console.log(pc.bold(`\nDismissed Findings (${dismissed.length}):`));
     for (const d of dismissed) {
-      console.log(
-        `  ${pc.cyan(d.id)} | ${pc.dim(d.dismissedAt.slice(0, 10))} | ${pc.bold(d.reason)}`
-      );
+      console.log(`  ${pc.cyan(d.id)} [${d.category}] ${d.title}`);
+      console.log(pc.dim(`    Reason: ${d.reason} (${new Date(d.dismissedAt).toLocaleDateString()})`));
     }
     console.log('');
   });

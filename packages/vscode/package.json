@@ -1,0 +1,50 @@
+{
+  "name": "reviba-vscode",
+  "displayName": "Reviba – AI Code Review",
+  "description": "AI-powered senior code review with inline diagnostics, squiggles, and Problems panel integration",
+  "version": "0.1.0",
+  "publisher": "reviba",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Linters", "Other"],
+  "keywords": ["code review", "AI", "security", "claude", "static analysis"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      { "command": "reviba.reviewCurrentFile", "title": "Reviba: Review Current File", "icon": "$(search)" },
+      { "command": "reviba.reviewStagedChanges", "title": "Reviba: Review Staged Changes", "icon": "$(git-commit)" },
+      { "command": "reviba.clearDiagnostics", "title": "Reviba: Clear All Diagnostics" }
+    ],
+    "menus": {
+      "editor/title": [{ "command": "reviba.reviewCurrentFile", "group": "navigation", "when": "editorIsOpen" }],
+      "editor/context": [{ "command": "reviba.reviewCurrentFile", "group": "reviba", "when": "editorIsOpen" }]
+    },
+    "configuration": {
+      "title": "Reviba",
+      "properties": {
+        "reviba.anthropicApiKey": { "type": "string", "default": "", "description": "Anthropic API key (overrides ANTHROPIC_API_KEY env var)" },
+        "reviba.preset": { "type": "string", "enum": ["default", "cheap", "thorough"], "default": "default", "description": "Review preset: default (Sonnet), cheap (Haiku), thorough (deep)" },
+        "reviba.minSeverity": { "type": "string", "enum": ["critical", "warning", "suggestion"], "default": "suggestion", "description": "Minimum severity to display" },
+        "reviba.confidenceThreshold": { "type": "number", "default": 0.6, "minimum": 0, "maximum": 1, "description": "Minimum confidence threshold (0.0-1.0)" },
+        "reviba.redactSecrets": { "type": "boolean", "default": false, "description": "Redact secrets before sending to Claude" },
+        "reviba.dryRun": { "type": "boolean", "default": false, "description": "Static analysis only, skip Claude API" }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsup src/extension.ts --format cjs --out-dir dist --external vscode",
+    "watch": "tsup src/extension.ts --format cjs --out-dir dist --external vscode --watch",
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "@reviba/core": "workspace:*",
+    "@reviba/analyzers": "workspace:*",
+    "@reviba/llm": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.0.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.4.0"
+  }
+}

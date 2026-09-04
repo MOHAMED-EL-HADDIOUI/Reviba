@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   type Finding,
@@ -51,7 +53,7 @@ export class SemgrepAnalyzer implements AnalyzerPlugin {
       return this.cachedAvailability;
     }
     try {
-      await execFileAsync('semgrep', ['--version'], { timeout: 4000 });
+      await execFileAsync('semgrep', ['--version'], { timeout: 15000 });
       this.cachedAvailability = true;
     } catch {
       this.cachedAvailability = false;
@@ -70,10 +72,18 @@ export class SemgrepAnalyzer implements AnalyzerPlugin {
       return [];
     }
 
-    const semgrepConfig = (options.config as { config?: string[] } | undefined)?.config || ['p/default'];
-    const args: string[] = ['--json', '--quiet'];
+    const userRules = (options.config as { config?: string[] } | undefined)?.config || [];
+    const args: string[] = ['--json', '--metrics=off', '--disable-version-check'];
 
-    for (const cfg of semgrepConfig) {
+    // Locate built-in rules file
+    const currentFile = fileURLToPath(import.meta.url);
+    const builtInRulesPath = path.resolve(path.dirname(currentFile), '../rules/security.yaml');
+
+    if (fs.existsSync(builtInRulesPath)) {
+      args.push('--config', builtInRulesPath);
+    }
+
+    for (const cfg of userRules) {
       args.push('--config', cfg);
     }
 

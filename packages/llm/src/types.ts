@@ -31,6 +31,7 @@ export interface LLMReviewResponse {
 export interface LLMClientConfig {
   apiKey?: string;
   model?: string;
+  triageModel?: string;
   maxTokens?: number;
   temperature?: number;
 }

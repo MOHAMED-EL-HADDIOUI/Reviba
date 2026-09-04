@@ -1,0 +1,49 @@
+{
+  "$schema": "https://raw.githubusercontent.com/reviba/reviba/main/schema.json",
+  "minSeverity": "suggestion",
+  "confidenceThreshold": 0.6,
+  "failOnSeverity": "critical",
+  "model": "claude-3-7-sonnet-20250219",
+  "maxFiles": 50,
+  "maxDiffSize": 512000,
+  "batchTokenLimit": 15000,
+  "cacheEnabled": true,
+  "redactSecrets": true,
+  "timeouts": {
+    "semgrepMs": 60000,
+    "eslintMs": 30000,
+    "llmMs": 120000
+  },
+  "severityOverrides": {
+    "packages.analyzers.rules.javascript-hardcoded-secret": "critical",
+    "Resource Leak": "warning"
+  },
+  "analyzers": {
+    "semgrep": {
+      "enabled": true,
+      "config": [
+        "p/default",
+        "p/security-audit"
+      ],
+      "timeoutMs": 60000
+    },
+    "eslint": {
+      "enabled": true,
+      "timeoutMs": 30000
+    },
+    "treeSitter": {
+      "enabled": true,
+      "maxContextLines": 60
+    }
+  },
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/.git/**",
+    "**/*.min.js",
+    "**/package-lock.json",
+    "**/pnpm-lock.yaml",
+    "**/yarn.lock"
+  ]
+}

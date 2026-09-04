@@ -102,16 +102,41 @@ export class SemgrepAnalyzer implements AnalyzerPlugin {
     const userRules = (options.config as { config?: string[] } | undefined)?.config || [];
     const args: string[] = ['--json', '--metrics=off', '--disable-version-check'];
 
-    // Locate built-in rules file
+    // Locate built-in rules file. Layouts differ by consumer:
+    //   src tree / tsc output  →  <pkg>/rules/security.yaml  ("../rules")
+    //   bundled CLI / VS Code  →  <pkg>/dist/rules/security.yaml  ("./rules")
     const currentFile = fileURLToPath(import.meta.url);
-    const builtInRulesPath = path.resolve(path.dirname(currentFile), '../rules/security.yaml');
+    const here = path.dirname(currentFile);
+    const candidates = [
+      path.resolve(here, '../rules/security.yaml'),
+      path.resolve(here, './rules/security.yaml'),
+    ];
+    const builtInRulesPath = candidates.find((p) => {
+      try {
+        return fs.statSync(p).isFile();
+      } catch {
+        return false;
+      }
+    });
 
-    if (fs.existsSync(builtInRulesPath)) {
+    if (builtInRulesPath) {
       args.push('--config', builtInRulesPath);
+    } else {
+      // Never degrade silently: without built-in rules the analyzer would
+      // report nothing while looking healthy.
+      console.warn(
+        `[Reviba] Built-in Semgrep rules not found (tried ${candidates.join(', ')}). ` +
+        `Rebuild the package so rules ship next to the compiled output.`
+      );
     }
 
     for (const cfg of userRules) {
       args.push('--config', cfg);
+    }
+
+    // Project-local custom rules: .reviba/rules/*.yml|yaml
+    for (const customRule of collectCustomRuleFiles(options.workspaceDir)) {
+      args.push('--config', customRule);
     }
 
     args.push(...applicableFiles);

@@ -15,11 +15,16 @@
   "types": "dist/index.d.ts",
   "type": "module",
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && node ../analyzers/scripts/copy-rules.mjs ../cli/dist/rules",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
+    "@reviba/analyzers": "workspace:*",
+    "@reviba/core": "workspace:*",
+    "@reviba/github": "workspace:*",
+    "@reviba/llm": "workspace:*",
+    "@reviba/report": "workspace:*",
     "commander": "^13.1.0",
     "picocolors": "^1.1.1"
   },

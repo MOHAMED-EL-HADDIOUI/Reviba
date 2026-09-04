@@ -1,1 +1,1 @@
-{"root":["./src/cache.ts","./src/config.ts","./src/diff.ts","./src/index.ts","./src/parse-diff.d.ts","./src/pipeline.ts","./src/plugin-api.ts","./src/redact.ts","./src/state.ts","./src/telemetry.ts","./src/types.ts","./src/verifier.ts"],"version":"5.9.3"}
+{"root":["./src/cache.ts","./src/config.ts","./src/diff.ts","./src/ignore-directives.ts","./src/index.ts","./src/parse-diff.d.ts","./src/pipeline.ts","./src/plugin-api.ts","./src/redact.ts","./src/review-briefs.ts","./src/state.ts","./src/telemetry.ts","./src/types.ts","./src/verifier.ts"],"version":"5.9.3"}

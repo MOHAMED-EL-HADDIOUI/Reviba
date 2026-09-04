@@ -69,6 +69,21 @@ export class GitHubReviewer {
     });
   }
 
+  /** Fetch PR title + body as the stated intent for `--intent-match`. */
+  public async fetchPRMetadata(): Promise<{ title: string; body: string }> {
+    return await withGitHubRetry(async () => {
+      const response = await this.octokit.pulls.get({
+        owner: this.config.owner,
+        repo: this.config.repo,
+        pull_number: this.config.pullNumber
+      });
+      return {
+        title: response.data.title || '',
+        body: response.data.body || ''
+      };
+    });
+  }
+
   public async postReview(
     result: ReviewResult,
     commitSha?: string

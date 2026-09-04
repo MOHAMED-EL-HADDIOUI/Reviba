@@ -47,7 +47,10 @@ export class ClaudeReviewClient {
     return Boolean(this.client || this.apiKey);
   }
 
-  public async review(input: ReviewPromptInput): Promise<LLMReviewResult> {
+  public async review(
+    input: ReviewPromptInput,
+    opts?: { model?: string }
+  ): Promise<LLMReviewResult> {
     if (!this.client) {
       if (!this.apiKey) {
         throw new Error(
@@ -56,6 +59,9 @@ export class ClaudeReviewClient {
       }
       this.client = this.createSdkClient(this.apiKey);
     }
+
+    // Per-call override powers the triage-then-confirm pipeline.
+    const model = opts?.model ?? this.model;
 
     // Partition files into batches fitting within batchTokenLimit (approx 4 chars/token)
     const batches = this.partitionIntoBatches(input.files);
@@ -84,7 +90,7 @@ export class ClaudeReviewClient {
 
       const response = await withRetry(async () => {
         return this.client!.messages.create({
-          model: this.model,
+          model,
           max_tokens: 4096,
           system: SYSTEM_PROMPT,
           messages: [
@@ -145,7 +151,7 @@ export class ClaudeReviewClient {
     }
 
     const estimatedCostUsd = this.calculateCost(
-      this.model,
+      model,
       totalInputTokens,
       totalOutputTokens
     );
@@ -213,7 +219,10 @@ export class ClaudeReviewClient {
 }
 
 export class MockReviewClient {
-  public async review(input: ReviewPromptInput): Promise<LLMReviewResult> {
+  public async review(
+    input: ReviewPromptInput,
+    _opts?: { model?: string }
+  ): Promise<LLMReviewResult> {
     const findings: Finding[] = [];
 
     // Synthesize enrichment of static findings

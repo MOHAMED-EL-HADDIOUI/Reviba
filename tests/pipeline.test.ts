@@ -102,4 +102,56 @@ index 0000000..c42611a
     expect(result.findings[0].suggested_fix).toContain('db.execute(query, (username,))');
     expect(result.summary.critical).toBe(1);
   });
+
+  it('merges overlapping-rule findings without cross-contamination or duplicate IDs', async () => {
+    fs.writeFileSync(path.join(tempDir, 'app.py'), 'x = 1\n', 'utf-8');
+    const rawDiff = `
+diff --git a/app.py b/app.py
+new file mode 100644
+index 0000000..c42611a
+--- /dev/null
++++ b/app.py
+@@ -0,0 +1 @@
++x = 1
+`;
+    const staticA = {
+      id: 'overlap-rule-a',
+      file: 'app.py',
+      line_start: 1,
+      line_end: 1,
+      severity: 'warning',
+      category: 'security',
+      title: 'Builtin rule hit',
+      explanation: 'Builtin static finding',
+      confidence: 0.9,
+      source: 'semgrep',
+      rule_id: 'builtin-rule',
+      status: 'active'
+    };
+    const staticB = { ...staticA, id: 'overlap-rule-b', rule_id: 'registry-rule', title: 'Registry rule hit' };
+
+    const result = await runReviewPipeline({
+      workspaceDir: tempDir,
+      config: { ...DEFAULT_CONFIG, cacheEnabled: false },
+      diffOptions: { rawDiff },
+      staticRunner: { run: async () => [staticA, staticB] },
+      contextExtractor: { extract: () => [] },
+      llmRunner: {
+        review: async () => ({
+          findings: [
+            { ...staticA, source: 'hybrid', explanation: 'Enriched A' },
+            { ...staticB, source: 'hybrid', explanation: 'Enriched B' }
+          ]
+        })
+      }
+    });
+
+    const ids = result.findings.map((f) => f.id);
+    // No duplicate IDs, no Frankenstein cross-references.
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(result.findings).toHaveLength(2);
+    for (const f of result.findings) {
+      expect(f.explanation).not.toContain('hybrid rule');
+    }
+  });
 });

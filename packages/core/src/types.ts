@@ -77,6 +77,7 @@ export interface ReviewStats {
   cacheMisses: number;
   redactedSecretsCount: number;
   executionTimeMs: number;
+  suppressedByDirectiveCount?: number;
 }
 
 export interface ReviewResult {
@@ -128,6 +129,7 @@ export interface RevibaConfig {
   model?: string;
   baseUrl?: string;
   triageModel?: string;
+  depth?: 'quick' | 'standard' | 'deep';
   minSeverity?: Severity;
   confidenceThreshold?: number;
   failOnSeverity?: Severity;

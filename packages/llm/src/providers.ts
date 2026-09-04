@@ -250,7 +250,12 @@ export class UniversalReviewClient {
     return { provider: this.provider, model: this.model, baseUrl: this.baseUrl, hasKey: this.isAvailable() };
   }
 
-  public async review(input: ReviewPromptInput): Promise<LLMReviewResult> {
+  public async review(
+    input: ReviewPromptInput,
+    opts?: { model?: string }
+  ): Promise<LLMReviewResult> {
+    // Per-call override powers the triage-then-confirm pipeline.
+    const model = opts?.model ?? this.model;
     // Delegate Anthropic calls to the native Claude client (already handles tool use),
     // forwarding any user-configured gateway base URL (explicit --base-url,
     // ANTHROPIC_BASE_URL, or REVIBA_BASE_URL — e.g. TokenRouter).
@@ -263,7 +268,7 @@ export class UniversalReviewClient {
         this.baseUrl !== PROVIDER_DEFAULTS.anthropic.baseUrl ? this.baseUrl : undefined;
       const claude = new ClaudeReviewClient({
         apiKey: this.apiKey,
-        model:  this.model,
+        model,
         baseUrl: gatewayBaseUrl,
         batchTokenLimit: this.batchTokenLimit,
       });
@@ -299,7 +304,7 @@ export class UniversalReviewClient {
         callOpenAICompat(
           this.baseUrl,
           this.apiKey,
-          this.model,
+          model,
           [
             { role: "system", content: SYSTEM_PROMPT },
             { role: "user",   content: userPrompt },
@@ -349,7 +354,7 @@ export class UniversalReviewClient {
       usage: {
         inputTokens:      inTokens,
         outputTokens:     outTokens,
-        estimatedCostUsd: estimateCost(this.model, inTokens, outTokens),
+        estimatedCostUsd: estimateCost(model, inTokens, outTokens),
       },
     };
   }

@@ -14,6 +14,7 @@ import type {
 import { extractGitDiff, type GetDiffOptions } from './diff.js';
 import { StateStore } from './state.js';
 import { filterGroundedFindings } from './verifier.js';
+import { applyIgnoreDirectives } from './ignore-directives.js';
 import { ResponseCache } from './cache.js';
 import { redactSecrets } from './redact.js';
 
@@ -35,13 +36,19 @@ export interface ContextExtractor {
 }
 
 export interface LLMReviewRunner {
-  review(input: {
-    diffText: string;
-    files: FileDiff[];
-    staticFindings: Finding[];
-    astContexts: EnclosingContext[];
-    customInstructions?: string;
-  }): Promise<{
+  review(
+    input: {
+      diffText: string;
+      files: FileDiff[];
+      staticFindings: Finding[];
+      astContexts: EnclosingContext[];
+      customInstructions?: string;
+    },
+    opts?: {
+      /** Per-call model override (e.g. triage pass on a cheap model). */
+      model?: string;
+    }
+  ): Promise<{
     findings: Finding[];
     summary?: string;
     usage?: { inputTokens: number; outputTokens: number; estimatedCostUsd: number };
@@ -61,6 +68,8 @@ export interface RunReviewOptions {
   maxDiffSize?: number;
   redact?: boolean;
   dryRun?: boolean;
+  /** Stated intent (commit message / PR description) for the opt-in intent-match pass. */
+  intentCheck?: string;
 }
 
 const SEVERITY_WEIGHTS: Record<Severity, number> = {
@@ -68,6 +77,32 @@ const SEVERITY_WEIGHTS: Record<Severity, number> = {
   warning: 2,
   suggestion: 1
 };
+
+interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  estimatedCostUsd: number;
+}
+
+/** Sum token usage across sequential LLM passes (skips passes without usage). */
+function sumUsage(
+  base: TokenUsage,
+  ...passes: Array<TokenUsage | undefined>
+): TokenUsage {
+  const out = { ...base };
+  for (const usage of passes) {
+    if (!usage) {
+      continue;
+    }
+    out.inputTokens += usage.inputTokens;
+    out.outputTokens += usage.outputTokens;
+    out.estimatedCostUsd =
+      Math.round((out.estimatedCostUsd + usage.estimatedCostUsd) * 10000) / 10000;
+  }
+  return out;
+}
+
+import { DEEP_CROSS_FILE_BRIEF, TRIAGE_CONFIRM_BRIEF, buildIntentMatchBrief } from './review-briefs.js';
 
 export async function runReviewPipeline(options: RunReviewOptions): Promise<ReviewResult> {
   const startTime = Date.now();
@@ -241,8 +276,9 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     uncachedFiles.push(...files);
   }
 
-  // If there are uncached files and an LLM runner is configured, run LLM
-  if (options.llmRunner && uncachedFiles.length > 0) {
+  // If there are uncached files and an LLM runner is configured, run LLM.
+  // Depth "quick" skips the LLM entirely: static findings only, zero tokens.
+  if (options.llmRunner && uncachedFiles.length > 0 && config.depth !== 'quick') {
     const uncachedPaths = uncachedFiles
       .map((f) => (f.to || f.from || '').replace(/^[ab]\//, '').replace(/\\/g, '/'));
     const relevantStatic = staticFindings.filter((sf) =>
@@ -252,16 +288,79 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
       uncachedPaths.includes(ac.file.replace(/\\/g, '/'))
     );
 
-    const llmResult = await options.llmRunner.review({
-      diffText,
-      files: uncachedFiles,
-      staticFindings: relevantStatic,
-      astContexts: relevantAst
-    });
+    // Triage-then-confirm: cheap model proposes candidates on the triage
+    // model, main model confirms. Triage output never reaches the report
+    // directly — only confirmed findings do (plus deterministic static).
+    // Skipped when triageModel is unset, identical to the main model, or in
+    // dry runs (the mock cannot triage).
+    const triageModel = config.triageModel;
+    const useTriage =
+      Boolean(triageModel) && triageModel !== config.model && !options.dryRun;
 
-    rawFindings.push(...llmResult.findings);
-    if (llmResult.usage) {
-      llmUsage = llmResult.usage;
+    const llmResult = useTriage
+      ? await options.llmRunner.review(
+          {
+            diffText,
+            files: uncachedFiles,
+            staticFindings: relevantStatic,
+            astContexts: relevantAst
+          },
+          { model: triageModel }
+        )
+      : await options.llmRunner.review({
+          diffText,
+          files: uncachedFiles,
+          staticFindings: relevantStatic,
+          astContexts: relevantAst
+        });
+
+    if (useTriage) {
+      const confirmResult = await options.llmRunner.review({
+        diffText,
+        files: uncachedFiles,
+        staticFindings: llmResult.findings,
+        astContexts: relevantAst,
+        customInstructions: TRIAGE_CONFIRM_BRIEF
+      });
+      rawFindings.push(...confirmResult.findings);
+      llmUsage = sumUsage(llmUsage, llmResult.usage, confirmResult.usage);
+    } else {
+      rawFindings.push(...llmResult.findings);
+      if (llmResult.usage) {
+        llmUsage = llmResult.usage;
+      }
+    }
+
+    // Depth "deep": second LLM pass over the same diff, reasoning only about
+    // cross-file blast radius. Skipped for dry runs (the mock cannot do it).
+    if (config.depth === 'deep' && !options.dryRun) {
+      const deepResult = await options.llmRunner.review({
+        diffText,
+        files: uncachedFiles,
+        staticFindings: relevantStatic,
+        astContexts: relevantAst,
+        customInstructions: DEEP_CROSS_FILE_BRIEF
+      });
+      rawFindings.push(...deepResult.findings);
+      llmUsage = sumUsage(llmUsage, deepResult.usage);
+    } else if (config.depth === 'deep' && options.dryRun) {
+      const note = 'Deep review needs a live LLM call; dry-run completed a standard pass instead.';
+      truncationNotice = truncationNotice ? `${truncationNotice} ${note}` : note;
+    }
+
+    // Opt-in intent-match pass: does the diff contradict its own stated
+    // intent (commit message / PR description)? Skipped for dry runs.
+    // Findings use rule_id "intent-match" so callers can detect the verdict.
+    if (options.intentCheck && !options.dryRun) {
+      const intentResult = await options.llmRunner.review({
+        diffText,
+        files: uncachedFiles,
+        staticFindings: relevantStatic,
+        astContexts: relevantAst,
+        customInstructions: buildIntentMatchBrief(options.intentCheck)
+      });
+      rawFindings.push(...intentResult.findings);
+      llmUsage = sumUsage(llmUsage, intentResult.usage);
     }
   }
 
@@ -315,17 +414,29 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     mergedMap.set(sf.id, sf);
   }
 
-  // Overwrite or append verified LLM findings
+  // Overwrite or append verified LLM findings.
+  // Match order matters: exact id first (an LLM enrichment of a known static
+  // finding), then fuzzy location — but never into an already-merged hybrid
+  // entry. Merging into hybrids cross-contaminates overlapping rules (e.g. a
+  // built-in and a registry rule firing on the same line) and emits duplicate
+  // finding IDs like "Cross-verified with hybrid rule".
   for (const lf of verifiedLLMFindings) {
     let matchedKey: string | null = null;
-    for (const [key, existing] of mergedMap.entries()) {
-      if (
-        existing.file === lf.file &&
-        Math.abs(existing.line_start - lf.line_start) <= 2 &&
-        existing.category === lf.category
-      ) {
-        matchedKey = key;
-        break;
+    if (mergedMap.has(lf.id)) {
+      matchedKey = lf.id;
+    } else {
+      for (const [key, existing] of mergedMap.entries()) {
+        if (existing.source === 'hybrid') {
+          continue;
+        }
+        if (
+          existing.file === lf.file &&
+          Math.abs(existing.line_start - lf.line_start) <= 2 &&
+          existing.category === lf.category
+        ) {
+          matchedKey = key;
+          break;
+        }
       }
     }
 
@@ -345,9 +456,42 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
 
   const allFindings = Array.from(mergedMap.values());
 
+  // Inline suppression directives (reviba-ignore-next-line / -file).
+  // Reads only files that actually have findings; failures fall back to
+  // keeping everything (fail-closed: never drop findings we can't verify).
+  let suppressedByDirectiveCount = 0;
+  let directiveFindings = allFindings;
+  if (allFindings.length > 0) {
+    try {
+      const contents = new Map<string, string>();
+      for (const f of allFindings) {
+        const key = f.file.replace(/\\/g, '/');
+        if (contents.has(key)) {
+          continue;
+        }
+        const fullPath = path.isAbsolute(f.file) ? f.file : path.join(workspaceDir, f.file);
+        try {
+          if (fs.existsSync(fullPath)) {
+            contents.set(key, fs.readFileSync(fullPath, 'utf-8'));
+          }
+        } catch {
+          // Unreadable file: directive scan skips it, findings are kept.
+        }
+      }
+      const suppression = applyIgnoreDirectives(allFindings, contents);
+      directiveFindings = suppression.kept;
+      suppressedByDirectiveCount = suppression.suppressedCount;
+      for (const warning of suppression.warnings) {
+        console.warn(`[Reviba Directives] ${warning}`);
+      }
+    } catch {
+      // Fail closed on any unexpected error.
+    }
+  }
+
   // Apply Severity Overrides (e.g. downgrade/upgrade rule)
   if (config.severityOverrides) {
-    for (const f of allFindings) {
+    for (const f of directiveFindings) {
       if (f.rule_id && config.severityOverrides[f.rule_id]) {
         f.severity = config.severityOverrides[f.rule_id];
       } else if (config.severityOverrides[f.title]) {
@@ -363,7 +507,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
   const qualifiedFindings: Finding[] = [];
   const lowConfidenceFindings: Finding[] = [];
 
-  for (const f of allFindings) {
+  for (const f of directiveFindings) {
     const weight = SEVERITY_WEIGHTS[f.severity] || 1;
     if (weight < minSevWeight) continue;
 
@@ -420,6 +564,7 @@ export async function runReviewPipeline(options: RunReviewOptions): Promise<Revi
     cacheHits,
     cacheMisses,
     redactedSecretsCount,
+    suppressedByDirectiveCount,
     executionTimeMs
   };
 

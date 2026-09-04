@@ -7,6 +7,7 @@ export const RevibaConfigSchema = z.object({
   preset: z.enum(['default', 'cheap', 'thorough']).optional(),
   provider: z.enum(['anthropic', 'openai', 'nvidia', 'google', 'custom']).optional(),
   baseUrl: z.string().url().optional(),
+  depth: z.enum(['quick', 'standard', 'deep']).optional(),
   minSeverity: SeveritySchema.optional(),
   confidenceThreshold: z.number().min(0).max(1).optional(),
   failOnSeverity: SeveritySchema.optional(),
@@ -84,6 +85,7 @@ export const DEFAULT_CONFIG: Required<Omit<RevibaConfig, 'triageModel' | 'baseUr
   // default). Pinning defaults here would shadow the user's env.
   provider: undefined,
   baseUrl: undefined,
+  depth: 'standard',
   minSeverity: 'suggestion' as Severity,
   confidenceThreshold: 0.6,
   failOnSeverity: 'critical' as Severity,

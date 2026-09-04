@@ -70,7 +70,7 @@ export class SemgrepAnalyzer implements AnalyzerPlugin {
   public supports(filePath: string): boolean {
     const ext = path.extname(filePath).toLowerCase();
     return [
-      '.js', '.jsx', '.ts', '.tsx', '.py', '.go', '.java',
+      '.js', '.jsx', '.ts', '.tsx', '.py', '.go', '.java', '.rs',
       '.rb', '.php', '.c', '.cpp', '.cs', '.json', '.yaml', '.yml'
     ].includes(ext);
   }

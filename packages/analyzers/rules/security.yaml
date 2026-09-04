@@ -143,3 +143,19 @@ rules:
       category: security
       cwe: ["CWE-78: Command Injection"]
       confidence: HIGH
+
+  - id: rust-command-injection-dynamic
+    patterns:
+      - pattern-either:
+          - pattern: std::process::Command::new($CMD)
+          - pattern: Command::new($CMD)
+      - metavariable-regex:
+          metavariable: $CMD
+          regex: (?m)^(?!").*$
+    message: "Dynamic binary passed to std::process::Command — possible command injection. Prefer a literal binary path and validate arguments against an allowlist."
+    languages: [rust]
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: ["CWE-78: Command Injection"]
+      confidence: MEDIUM

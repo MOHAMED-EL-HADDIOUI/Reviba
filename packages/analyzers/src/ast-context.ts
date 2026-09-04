@@ -32,6 +32,7 @@ export class ASTContextExtractor {
     const isPython = ext === '.py';
     const isGo = ext === '.go';
     const isJava = ext === '.java';
+    const isRust = ext === '.rs';
 
     const contexts: EnclosingContext[] = [];
 
@@ -47,6 +48,9 @@ export class ASTContextExtractor {
         if (ctx) contexts.push(ctx);
       } else if (isJava) {
         const ctx = this.extractJavaContext(filePath, fileContent, range.start, range.end);
+        if (ctx) contexts.push(ctx);
+      } else if (isRust) {
+        const ctx = this.extractRustContext(filePath, fileContent, range.start, range.end);
         if (ctx) contexts.push(ctx);
       } else {
         const ctx = this.extractWindowContext(filePath, fileContent, range.start, range.end);
@@ -97,8 +101,14 @@ export class ASTContextExtractor {
           name = node.name?.text;
         } else if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
           matchedKind = 'function';
-          if (ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)) {
-            name = node.parent.name.text;
+          const parent = node.parent;
+          if (
+            (ts.isVariableDeclaration(parent) ||
+              ts.isPropertyDeclaration(parent) ||
+              ts.isPropertyAssignment(parent)) &&
+            ts.isIdentifier(parent.name)
+          ) {
+            name = parent.name.text;
           }
         }
 
@@ -153,10 +163,10 @@ export class ASTContextExtractor {
     let defKind: EnclosingContext['kind'] = 'function';
     let baseIndent = 0;
 
-    // Search backwards for `def ` or `class `
+    // Search backwards for `def ` or `class ` (allowing `async ` and decorators above)
     for (let i = targetIdx; i >= 0; i--) {
       const line = lines[i];
-      const match = line.match(/^(\s*)(def|class)\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
+      const match = line.match(/^(\s*)(?:async\s+)?(def|class)\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
       if (match) {
         enclosingDefLine = i + 1;
         baseIndent = match[1].length;
@@ -277,11 +287,11 @@ export class ASTContextExtractor {
 
     for (let i = targetIdx; i >= 0; i--) {
       const line = lines[i];
-      // Class definition
-      const classMatch = line.match(/(public\s+|private\s+)?class\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
+      // Class / interface / record / enum definition
+      const classMatch = line.match(/(public\s+|private\s+)?(class|interface|record|enum)\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
       if (classMatch && enclosingLine === -1) {
         enclosingLine = i + 1;
-        name = classMatch[2];
+        name = classMatch[3];
         kind = 'class';
         break;
       }
@@ -323,6 +333,105 @@ export class ASTContextExtractor {
     }
 
     return this.extractWindowContext(filePath, sourceText, startLine, endLine);
+  }
+
+  private extractRustContext(
+    filePath: string,
+    sourceText: string,
+    startLine: number,
+    endLine: number
+  ): EnclosingContext | null {
+    const lines = sourceText.split(/\r?\n/);
+    const targetIdx = startLine - 1;
+
+    let enclosingLine = -1;
+    let name = '';
+    let kind: EnclosingContext['kind'] = 'function';
+
+    // Scan backward for the nearest fn / closure binding / type / module item
+    for (let i = targetIdx; i >= 0; i--) {
+      const line = lines[i];
+      const fnMatch = line.match(
+        /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?fn\s+([a-zA-Z_][a-zA-Z0-9_]*)/
+      );
+      if (fnMatch) {
+        enclosingLine = i + 1;
+        name = fnMatch[1];
+        kind = this.isInsideImpl(lines, i) ? 'method' : 'function';
+        break;
+      }
+      const closureMatch = line.match(
+        /^\s*let\s+(?:mut\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::[^=;]+)?=\s*(?:move\s+)?\|/
+      );
+      if (closureMatch) {
+        enclosingLine = i + 1;
+        name = closureMatch[1];
+        kind = 'function';
+        break;
+      }
+      const typeMatch = line.match(
+        /^\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|union|trait)\s+([a-zA-Z_][a-zA-Z0-9_]*)/
+      );
+      if (typeMatch) {
+        enclosingLine = i + 1;
+        name = typeMatch[2];
+        kind = 'class';
+        break;
+      }
+      const modMatch = line.match(/^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
+      if (modMatch) {
+        enclosingLine = i + 1;
+        name = modMatch[1];
+        kind = 'block';
+        break;
+      }
+    }
+
+    if (enclosingLine > 0) {
+      let braceDepth = 0;
+      let endIdx = Math.min(lines.length, enclosingLine + this.maxContextLines);
+
+      for (let j = enclosingLine - 1; j < lines.length; j++) {
+        const line = lines[j];
+        for (const char of line) {
+          if (char === '{') braceDepth++;
+          if (char === '}') braceDepth--;
+        }
+        if (braceDepth === 0 && j >= targetIdx) {
+          endIdx = j + 1;
+          break;
+        }
+      }
+
+      const snippet = lines.slice(enclosingLine - 1, endIdx).join('\n');
+      return {
+        file: filePath,
+        name,
+        kind,
+        startLine: enclosingLine,
+        endLine: endIdx,
+        content: snippet
+      };
+    }
+
+    return this.extractWindowContext(filePath, sourceText, startLine, endLine);
+  }
+
+  /**
+   * Heuristic: a `fn` belongs to an `impl` block (i.e. is a method) when the
+   * nearest enclosing item above it is an `impl` rather than another `fn`.
+   */
+  private isInsideImpl(lines: string[], fnLineIdx: number): boolean {
+    for (let i = fnLineIdx - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (/^\s*impl[\s<]/.test(line)) {
+        return true;
+      }
+      if (/^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?fn\s+[a-zA-Z_]/.test(line)) {
+        return false;
+      }
+    }
+    return false;
   }
 
   private extractWindowContext(
